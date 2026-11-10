@@ -979,3 +979,39 @@ power/button policy tests PASS. Head-only8fa is retained separately; its actual
 caller24 +144 controls still PASS. CPU math does not establish headset result.
 TMD artifacts clearing on firearm shot and broad sky cause remain OPEN; no
 blind native active-weapon reset or render-state reset is included.
+
+## 2026-11-10: exact Valkyrie attachment inherits TMD ride (CPU evidence)
+
+Installed-source ee6947 / user D761 archived log line5414 identifies the native
+Valkyrie attachment: stage1 kind1 part2 base0 min11378 vertices9 first38502
+triangles8, moved2, confirmed scene foreground. Existing DrawPart classifies
+this full range as Attachment; original cooked spec is 11387 vertices,
+12834 main triangles +8 attachment triangles, with a separate cog_gun palette.
+Earlier stage10 main-body receipt passed the existing complete native IB
+fingerprint. An older PID54060 log line3631 records the same attachment range.
+
+Existing RideTargetFor sends unknown first-person draws right1 -> left2 when
+native HANDS becomes TMD. Releasing the input without a native HANDS transition
+leaves the route left2; native HANDS_WEAPON restores right1. This explains an
+actual mod transform-owner transition without changing Pawn.Weapon or native
+render state. Archived groups seq2/400,401 and seq3/462,463 have nine vertices,
+eight triangles and moved2; their cached shaders sample SceneColorTexture.
+The full DIP receipt establishes native attachment identity independently of
+those cached shader identities. VB/declaration bytes and a corrupt/cleared
+same-scene firearm-shot draw pair were NOT captured; not all bad pixels are
+therefore attributed to this attachment.
+
+Default-OFF Render/TmdValkyrieAttachmentOwnerFix corrects only that exact full
+DIP range, already riding left2 in ordinary dual context, to gun1. It additionally
+requires the existing verified complete native IB AND the actual bound identical
+IB, primary pose/position, confirmed scene foreground, no native animation or
+holster. It preserves native weapon/HANDS/buttons and all shader/draw contents.
+Missing/failed/different IB preserves the prior route; returned COM refs release.
+
+Actual extracted production routing + DIP callsite fixture: 77 checks, baseline
+11 failures -> candidate0. Eight are actual captured-context TMD/release owner
+failures; three cover direct helper/COM expectations of the new helper. Removing
+the callsite alone restores eight failures. Negative controls cover every range
+field, primitive, other weapon, off/default, other owner, animation, holster,
+scene/shadow/foreground, tracking and buffer/query failures. Pixels/headset,
+full sky cause and native firearm-shot render-state reset remain NOTRUN/OPEN.

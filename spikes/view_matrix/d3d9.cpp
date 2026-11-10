@@ -15123,6 +15123,7 @@ static HRESULT STDMETHODCALLTYPE ShadowTraceStretch(IDirect3DDevice9* dev,IDirec
 static ShadowSetPS shadowOriginalPS=nullptr;
 static bool g_tmdGravityDecalFix=false;
 static bool g_tmdWorldPrimeFix=true;
+static bool g_tmdValkyrieAttachmentOwnerFix=false;
 static HRESULT STDMETHODCALLTYPE ShadowTraceSetPS(IDirect3DDevice9* dev,IDirect3DPixelShader9* ps) {
     const HRESULT hr = shadowOriginalPS(dev, ps);
     if (SUCCEEDED(hr)) {
@@ -18297,6 +18298,25 @@ static int RideTargetFor(UINT verts,UINT first,UINT triangles) {
     // hand that is actually tracked, which is wrong but not broken.
     if (Rd(g_tmdOnOffHand) && TmdRaised() && Rd(g_offHandValid)) return 2;
     return 1;
+}
+
+// The captured 9-vertex draw is the Valkyrie cog_gun attachment, not TMD FX.
+// Keep the native weapon/HANDS state; correct only its inherited offhand ride.
+static int TmdValkyrieAttachmentRide(IDirect3DDevice9* dev,int ride,D3DPRIMITIVETYPE type,
+    INT base,UINT min,UINT vertices,UINT first,UINT triangles) {
+    if(!g_tmdValkyrieAttachmentOwnerFix||ride!=2||!dev||type!=D3DPT_TRIANGLELIST||
+       base!=0||min!=11378||vertices!=9||first!=38502||triangles!=8||
+       Rd(g_gunVerts)!=11387||!Rd(g_weaponObj)||!DualWeaponTmdContext()||
+       !TmdRaised()||NativeAnimatedHandsNow()||Rd(g_weaponHolstered)||
+       !FgMatchWindow()||!g_handPoseValid[AimHand()]||!g_handPositionValid[AimHand()]||
+       weaponreload::DrawPart(weaponreload::Kind::Valkyrie,base,min,vertices,first,triangles)!=weaponreload::Part::Attachment||
+       !g_nextIBVerified[0]||!g_nextIB[0])return ride;
+    // Existing native reload validation fingerprints the complete cooked IB.
+    // A matching count alone must not claim another foreground/world mesh.
+    IDirect3DIndexBuffer9* bound=nullptr;
+    const bool exact=SUCCEEDED(dev->GetIndices(&bound))&&bound==g_nextIB[0];
+    hipknife::Release(bound);
+    return exact?1:ride;
 }
 
 static dualaction::Key DualActionKey() {
@@ -21962,6 +21982,7 @@ HRESULT STDMETHODCALLTYPE Hook_DrawIndexedPrim(IDirect3DDevice9* dev, D3DPRIMITI
     if (g_tmdWorldPrimeFix && rideTo==2 && !Rd(g_inForeground) &&
         tmdgravitydecal::WorldDepthQuad(unsigned(t),numVertices,primCount) && IsTmdWorldDepthQuad(dev))
         rideTo=0;
+    rideTo=TmdValkyrieAttachmentRide(dev,rideTo,t,baseVertex,minIndex,numVertices,startIndex,primCount);
     if(!isGun && rideTo==2 && g_tmdShortGauntlet && g_independentHands &&
        Rd(g_gloveIsolate)==2 && (!Rd(g_twoHandActive) || TmdSupportAssemblyEnabled()) && !g_boundShaderLayout.shadow &&
        Rd(g_rtIsScene) && FgMatchWindow() && startIndex==0 && minIndex==0 &&
@@ -39291,6 +39312,8 @@ void LoadIniSettings() {
     g_tmdGravityDecalFix = GetPrivateProfileIntA("Render", "TmdGravityDecalFix", legacyGravityFilter, path) != 0;
     Log("ini: TmdGravityDecalFix=%d (captured TMD draw only, legacy setting=%d)",
         g_tmdGravityDecalFix ? 1 : 0, legacyGravityFilter);
+    g_tmdValkyrieAttachmentOwnerFix=GetPrivateProfileIntA("Render","TmdValkyrieAttachmentOwnerFix",0,path)!=0;
+    Log("ini: TmdValkyrieAttachmentOwnerFix=%d (verified Valkyrie attachment retains gun owner; default OFF)",g_tmdValkyrieAttachmentOwnerFix?1:0);
     Log("ini: TmdVisualAudit=%d (default OFF; three bounded neutral/sky/gravity-input driver traces + SBS, no visual correction)",g_tmdVisualAudit?1:0);
     g_tmdTrackedBeam=GetPrivateProfileIntA("Render","TmdTrackedBeam",0,path)!=0;
     g_tmdTrackedAgeParticles=GetPrivateProfileIntA("Render","TmdTrackedAgeParticles",0,path)!=0;
