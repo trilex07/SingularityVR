@@ -953,3 +953,29 @@ machine before release.
   but debugging is much easier than it would be otherwise.
 - **`LARGE_ADDRESS_AWARE` is already set.** The LAA patch the reference project needed for its
   32-bit stereo memory budget is **not** required here.
+## 2026-11-10: actual support producer/consumer disconnect after TMD (CPU)
+
+Physical user FAIL on D761 overrides prior continuity fixtures. Continuity only
+kept the right wrist correction eligible; it did not pass left-hand aim through.
+`UseSupportAimVector` excludes HANDS_TMD, and, even in HANDS_WEAPON, the actual
+`ApplyDualActionC` tracked branch replaces the input C with primary-only Desired.
+Thus fixing only the input producer or only the render consumer is insufficient.
+
+New Input/TrackedSupportAim defaults OFF and requires existing tracked wrist,
+continuity, dual-action pose, actual support latch, valid two-hand poses and one
+of long-gun vertex identities 8297/11387/11389. It derives a shortest-rotation
+orientation from primary aim toward primary-to-support position, preserving
+primary twist, and supplies the SAME orientation to native aim decomposition and
+tracked Desired. Nonfinite/coincident/rear-facing rays retain primary aim. No
+latch/acquisition threshold, timer, button, native HANDS/Pawn.Weapon, palette or
+engine-call ownership changes. Pistol remains on the old close-support policy.
+
+Actual production dispatch + caller extracted verbatim, not rewritten fixture
+logic: 1161 checks, baseline8fa RED235 -> candidate GREEN0; removing producer
+repair RED79, removing consumer repair RED156. Includes independent primary
+rotation, head yaw/pitch, support displacement, roll, signs, OFF, invalid pose,
+release and native animation controls. Existing 542 continuity and 256-context
+power/button policy tests PASS. Head-only8fa is retained separately; its actual
+caller24 +144 controls still PASS. CPU math does not establish headset result.
+TMD artifacts clearing on firearm shot and broad sky cause remain OPEN; no
+blind native active-weapon reset or render-state reset is included.
