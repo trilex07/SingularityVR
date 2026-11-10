@@ -18348,8 +18348,11 @@ static bool ApplyDualActionC(float C[4][4],bool aim) {
            trackedgrip::Desired(aim?1u:0u,key.vertices,drive,
                {g_centrePos[0],g_centrePos[1],g_centrePos[2]},g_centreYaw,
                g_baseYaw*(6.2831853f/65536.f),MetresToUU(),sourceScale*Rd(g_gunScalePct)*.01f,
-               g_dualActionFrame.local,trackedgrip::NativeView(cameraYaw*(6.2831853f/65536.f),
-                   cameraPitch*(6.2831853f/65536.f)),desired))
+               // Native material-0 LocalToWorld carries camera YAW only. Actual
+               // PID54060 frames1735/7243 have nonzero camera pitch but zero
+               // component forward-Z: removing full pitch introduces inverse
+               // HMD pitch into an otherwise controller-fixed wrist/gun target.
+               g_dualActionFrame.local,trackedgrip::NativeView(cameraYaw*(6.2831853f/65536.f),0.f),desired))
             applied=trackedgrip::Target(source,desired,C);
     }
     if(g_trackedGripWrist) {

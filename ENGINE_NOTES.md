@@ -1,5 +1,32 @@
 # Engine notes — Singularity (UE3, x86, July 2010)
 
+## 2026-11-10 — USERFAIL D761: tracked caller removes absent native pitch
+
+The physical user reports TMD aftermath artifacts clearing on firearm fire,
+support hand not affecting aim, and head movement moving hands/rifle. These
+reports supersede earlier CPU-only acceptance assumptions for D761/ee6947.
+No global weapon-state reset is justified: existing native pawn Weapon observer
+keeps the equipped firearm while TMD is raised. Current archived user log shows
+HANDS_TMD->HANDS_WEAPON transitions near R2 and actual support acquisitions;
+it has no frame/pixel receipt proving the exact artifact-producing pass.
+
+Actual PID54060 original material-0 component samples (three recorded basis
+receipts, including frames1735 and7243) contain yaw but not native camera pitch.
+Camera pitch is respectively -5595 and2642 UE units, while component forward-Z
+is zero. ApplyDualActionC nevertheless removed full NativeView(yaw,pitch).
+The absent pitch was inverted into the wrist target, independently of the
+controller pose. The correction now removes only component yaw at this caller;
+the generic trackedgrip::Desired helper, source palettes, input, identity and
+existing default-OFF TrackedGripWrist gating are unchanged.
+
+Actual verbatim caller compiled with real bind/reference math: baseline24/24
+pitch invariance failures plus16 cross-sample yaw/target failures; corrected0/24
+and0 cross-sample failures.144 independent left/right position/orientation,
+component translation and OFF controls pass both. This is a proven caller
+contract/math defect, not a live/headset clearance of all reported behavior.
+Support aim has a separate producer/consumer issue under investigation; no
+support policy or native hands/inventory write is included in this build.
+
 ## 2026-11-10 — tracked right wrist lost at support transition
 
 Fresh headset log PID54060 shows Impulse activation, HANDS_TMD, then actual

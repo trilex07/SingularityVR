@@ -158,3 +158,9 @@ offline-deliverables/
 
 # Local SDK build input
 vest_app.inc
+# Private headset evidence and CPU regression outputs; never game content in Git.
+/captures/user-headset-20261110/
+/build/tracked-support-cpu/
+/build/artifact-support-final/
+
+/build/tmd-aftermath/
