@@ -4884,9 +4884,13 @@ static bool g_eyePositionsValid=false;
 XrSystemId g_xrSystem   = XR_NULL_SYSTEM_ID;
 ID3D11Device* g_dev11 = nullptr;
 ID3D11DeviceContext* g_ctx11 = nullptr;
+#include "txfg_runtime_state.h"
 #ifdef SINGULARITY_TXFG
-#include "txfg_d3d11_bridge.h"
-static txrfg_interop::D3D11Bridge g_txfgBridge;
+#include "txfg_xr_runtime.h"
+static singularity_txfg::DirectOpenXrApi g_txfgXrApi;
+static singularity_txfg::TxrfgXrRuntime<singularity_txfg::DirectOpenXrApi> g_txfgRuntime;
+static bool g_txfgIniLoaded = false;
+static void TxfgLogAdapter(const char* msg) { if (msg) Log("%s", msg); }
 #endif
 bool g_xrReady = false, g_xrRunning = false;
 
@@ -5146,6 +5150,9 @@ void PumpXR() {
                 bi.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                 if (XR_SUCCEEDED(xrBeginSession(g_xrSession, &bi))) { g_xrRunning = true; Log("session running"); }
             } else if (s->state == XR_SESSION_STATE_STOPPING) {
+#ifdef SINGULARITY_TXFG
+                g_txfgRuntime.Close();
+#endif
                 g_cinemaWorldAnchor.Reset();
                 g_cinemaReferenceChangeTime=0;
                 g_eyePositionsValid=false;
@@ -5165,6 +5172,7 @@ void PumpXR() {
 // fills them alternately. See the ALTERNATE-EYE note by g_stereo.
 XrSwapchain g_swapchain[2] = { XR_NULL_HANDLE, XR_NULL_HANDLE };
 uint32_t g_scWidth = 0, g_scHeight = 0;
+DXGI_FORMAT g_scFormat = DXGI_FORMAT_UNKNOWN;
 bool g_scCropped = false; // simultaneous SBS: each XR texture holds one eye
 bool g_mirrorCineCrop = false; // stamped from the actual XR crop decision, not scene-name inference
 ID3D11Texture2D** g_scImages[2] = { nullptr, nullptr };
@@ -5758,6 +5766,15 @@ bool EnsureSwapchain(UINT w, UINT h) {
     }
 
     g_scWidth = w; g_scHeight = h;
+    g_scFormat = static_cast<DXGI_FORMAT>(chosen);
+#ifdef SINGULARITY_TXFG
+    if (!g_txfgIniLoaded) {
+        singularity_txfg::LoadDefaultIni();
+        g_txfgIniLoaded = true;
+    }
+    const unsigned txfgEyeW = g_scCropped ? w : (w / 2);
+    g_txfgRuntime.Configure(g_txfgXrApi, g_xrSession, g_dev11, g_ctx11, txfgEyeW, h, g_scFormat, TxfgLogAdapter);
+#endif
     Log("XR swapchains (2) %ux%u fmt=%lld images=%u each", w, h, (long long)chosen, g_scImageCount[0]);
     return true;
 }
@@ -8332,7 +8349,9 @@ enum { PR_ENABLEVR = 0, PR_CUTSCENEVIEW, PR_CINEMAMATTE, PR_AIMMETHOD, PR_MOVEDI
        PR_RELOAD_HINTS, PR_CLOSE,
        PR_GOTO_NIS, PR_NIS_SHARPEN, PR_NIS_STRENGTH,
        PR_OLED_PRESET,
-       PR_HAPTICS, PR_HAPTIC_LEVEL, PR_GAZE_WHEEL, PR_GAZE_NIS, PR_STEREO_CINEMA }; // append only
+       PR_HAPTICS, PR_HAPTIC_LEVEL, PR_GAZE_WHEEL, PR_GAZE_NIS, PR_STEREO_CINEMA,
+       PR_GOTO_OPT, PR_TXFG_PROFILE, PR_TXFG_FRAMEGEN, PR_TXFG_CROSSGPU,
+       PR_TXFG_BUDGET, PR_TXFG_STATUS, PR_TXFG_RESTORE }; // append only
 
 // ---- ⭐ run 165: pages, because eleven rows is a list you scroll rather than read ----
 //
@@ -8367,7 +8386,7 @@ enum { PR_ENABLEVR = 0, PR_CUTSCENEVIEW, PR_CINEMAMATTE, PR_AIMMETHOD, PR_MOVEDI
 //   - No page is longer than 10 rows, which keeps every page inside the range that was drawing
 //     before any of this. It also nearly DOUBLES the glyph - px is derived from this number, and at
 //     17 it had hit the floor of 3 that the comment below calls unreadable through a lens.
-const int kPanelPages    = 13;     // + NIS sharpening controls
+const int kPanelPages    = 14;     // + NIS sharpening controls + TXRFG Optimization page
 const int kPanelRowsMax  = 13;     // DISPLAY needs 13 for TEXTURES (was 12); effective px stays 3 via floor-raiser
 const uint8_t kPageRows[kPanelPages][kPanelRowsMax] = {
     { PR_ENABLEVR, PR_CUTSCENEVIEW, PR_CINEMAMATTE, PR_AIMMETHOD, PR_GOTO_CTRL, PR_GOTO_COMFORT,
@@ -8431,10 +8450,11 @@ const uint8_t kPageRows[kPanelPages][kPanelRowsMax] = {
     { PR_TUT_POLISH, PR_TUT_ENGLISH, PR_BACK },
     { PR_TUT_STEP, PR_TUT_LINE1, PR_TUT_LINE2, PR_TUT_LINE3, PR_TUT_LINE4,
       PR_TUT_PREVIOUS, PR_TUT_NEXT, PR_TUT_LANGUAGE, PR_TUT_BACK },
-    { PR_NIS_SHARPEN, PR_NIS_STRENGTH, PR_OLED_PRESET, PR_TEXTURES, PR_GAZE_WHEEL, PR_GAZE_NIS, PR_STEREO_CINEMA, PR_BACK },
+    { PR_NIS_SHARPEN, PR_NIS_STRENGTH, PR_OLED_PRESET, PR_TEXTURES, PR_GAZE_WHEEL, PR_GAZE_NIS, PR_STEREO_CINEMA, PR_GOTO_OPT, PR_BACK },
+    { PR_TXFG_PROFILE, PR_TXFG_FRAMEGEN, PR_TXFG_CROSSGPU, PR_TXFG_BUDGET, PR_TXFG_STATUS, PR_TXFG_RESTORE, PR_BACK },
 };
 // ADVANCED lost MENU CAM in run 180 and gained WEAPON FX in 181; DISPLAY gained MUZZLE FX in 189.
-const int kPageCount[kPanelPages] = { 13, 12, 5, 13, 10, 7, 13, 6, 8, 6, 3, 9, 8 };
+const int kPageCount[kPanelPages] = { 13, 12, 5, 13, 10, 7, 13, 6, 8, 6, 3, 9, 9, 7 };
 
 // Width per page, so a two-row sub-page is not as wide as the root. Sized to the longest row/title/
 // footer the page can display, not to what it happens to show now - that is what keeps the box from
@@ -8443,16 +8463,17 @@ const int kPageCount[kPanelPages] = { 13, 12, 5, 13, 10, 7, 13, 6, 8, 6, 3, 9, 8
 // plate. The widest settings strings are "AIM METHOD MOTION CONTROLLER" and
 // "MOVE DIRECTION HAND (NO TRACKING)".
 // ⭐ run 249: TMD BONES is 30 for "BONE MODE      NUDGE (find it)", its longest reachable value.
-const int kPageCols[kPanelPages] = { 34, 35, 30, 33, 32, 30, 30, 30, 30, 32, 30, 40, 34 };
+const int kPageCols[kPanelPages] = { 34, 35, 30, 33, 32, 30, 30, 30, 30, 32, 30, 40, 34, 36 };
 const char* kPageName[kPanelPages] = { "VR SETTINGS", "CONTROLLER", "COMFORT", "DISPLAY",
                                        "ADVANCED", "WEAPON ALIGN", "TMD ALIGN",
                                        "TMD BONES", "TMD MESH", "HANDS", "LANGUAGE / JEZYK",
-                                       "TUTORIAL", "DISPLAY IMAGE" };
+                                       "TUTORIAL", "DISPLAY IMAGE", "OPTIMIZATION (TXRFG)" };
 
 int g_panelPage = 0;
 int g_panelImageParent = 3;
+int g_panelOptParent = 0;
 const int kMinimalRoot[] = { PR_GOTO_CTRL, PR_NOTESIZE, PR_POLISH, PR_UINARRATOR,
-    PR_RELOAD_HINTS, PR_GOTO_NIS, PR_GOTO_TUTORIAL, PR_CLOSE };
+    PR_RELOAD_HINTS, PR_GOTO_NIS, PR_GOTO_OPT, PR_GOTO_TUTORIAL, PR_CLOSE };
 const int kMinimalControls[] = { PR_TURNMODE, PR_SNAPANGLE, PR_TURNSPEED, PR_MOVEDIR,
     PR_LEFTHAND, PR_RECENTERCHORD, PR_BACK };
 inline int PanelCountForPage(int page) {
@@ -8597,6 +8618,13 @@ void PanelSaveRow(int rowId, const char* path) {
             _snprintf_s(v, sizeof(v), _TRUNCATE, "%ld", Rd(g_hapticLevel));
             WritePrivateProfileStringA("Haptics", "Level", v, path); return;
         case PR_GOTO_NIS: return;
+        case PR_GOTO_OPT:
+        case PR_TXFG_PROFILE:
+        case PR_TXFG_FRAMEGEN:
+        case PR_TXFG_CROSSGPU:
+        case PR_TXFG_BUDGET:
+        case PR_TXFG_STATUS:
+        case PR_TXFG_RESTORE: return;
         // ⚠️ StartInVr is the panel's LIVE VR mode, saved so the state you leave it in is the next
         // cold start. BACKSPACE deliberately does not save - it is a toggle, not a setting, and a
         // key you press to peek at the flat game should not change how the game launches tomorrow.
@@ -8921,6 +8949,42 @@ void PanelRowText(int row, char* out, size_t cap) {
         case PR_GOTO_NIS:
             _snprintf_s(out, cap, _TRUNCATE, "%s...",
                 PolishLocalization::PL().IsPolishEnabled() ? "OBRAZ NIS/OLED" : "DISPLAY NIS/OLED"); break;
+        case PR_GOTO_OPT:
+            _snprintf_s(out, cap, _TRUNCATE, "%s...",
+                PolishLocalization::PL().IsPolishEnabled() ? "OPTYMALIZACJA (TXRFG)" : "OPTIMIZATION (TXRFG)"); break;
+        case PR_TXFG_PROFILE: {
+            const auto c = singularity_txfg::LoadLive();
+            const char* nm = c.profile == singularity_txfg::ProfileQuality ? "QUALITY (2X)" :
+                             c.profile == singularity_txfg::ProfilePerformance ? "PERFORMANCE (2X)" :
+                             c.profile == singularity_txfg::ProfileCustom ? "CUSTOM" : "RECOMMENDED (OFF)";
+            _snprintf_s(out, cap, _TRUNCATE, "PROFILE        %s", nm); break;
+        }
+        case PR_TXFG_FRAMEGEN: {
+            const auto c = singularity_txfg::LoadLive();
+            _snprintf_s(out, cap, _TRUNCATE, "TXRFG 2X FG    %s", c.frameGenEnabled ? "ON" : "OFF"); break;
+        }
+        case PR_TXFG_CROSSGPU: {
+            const auto c = singularity_txfg::LoadLive();
+            _snprintf_s(out, cap, _TRUNCATE, "M12 CROSS-GPU  %s", c.crossGpuAuto ? "AUTO" : "OFF"); break;
+        }
+        case PR_TXFG_BUDGET: {
+            const auto c = singularity_txfg::LoadLive();
+            if (c.gpuBudgetTenthsMs <= 0) _snprintf_s(out, cap, _TRUNCATE, "GPU BUDGET     AUTO");
+            else _snprintf_s(out, cap, _TRUNCATE, "GPU BUDGET     %.1f MS", c.gpuBudgetTenthsMs / 10.0);
+            break;
+        }
+        case PR_TXFG_STATUS: {
+            const bool act = singularity_txfg::active.load(std::memory_order_relaxed);
+            const unsigned nFps = singularity_txfg::nativeFpsTenths.load(std::memory_order_relaxed);
+            const unsigned sFps = singularity_txfg::synthFpsTenths.load(std::memory_order_relaxed);
+            const unsigned gpu = singularity_txfg::gpuMsHundredths.load(std::memory_order_relaxed);
+            if (!act) _snprintf_s(out, cap, _TRUNCATE, "STATUS         OFF (PASSTHROUGH)");
+            else _snprintf_s(out, cap, _TRUNCATE, "STATUS  %.0f+%.0f FPS %.1fMS",
+                             nFps / 10.0, sFps / 10.0, gpu / 100.0);
+            break;
+        }
+        case PR_TXFG_RESTORE:
+            _snprintf_s(out, cap, _TRUNCATE, "RESTORE RECOMMENDED (OFF)"); break;
         case PR_NIS_SHARPEN:
             _snprintf_s(out, cap, _TRUNCATE, "NIS MODE       %s",
                 Rd(g_nis.mode) == nis_upscale::kNIS ? "UPSCALE" :
@@ -9397,6 +9461,50 @@ void PanelRowText(int row, char* out, size_t cap) {
 void PanelAdjust(int row, int dir) {
     switch (row) {
         case PR_GOTO_NIS: g_panelImageParent=g_panelPage; g_panelPage=12; g_panelRow=0; return;
+        case PR_GOTO_OPT: g_panelOptParent=g_panelPage; g_panelPage=13; g_panelRow=0; return;
+        case PR_TXFG_PROFILE: {
+            auto c = singularity_txfg::LoadLive();
+            const int next = (c.profile + (dir >= 0 ? 1 : 3)) % 4;
+            if (next == singularity_txfg::ProfileCustom) c.profile = next;
+            else singularity_txfg::ApplyProfilePreset(c, next);
+            singularity_txfg::StoreLive(c);
+            singularity_txfg::SaveDefaultIni(c);
+            Log("VR panel: TXRFG profile=%d fg=%d m12=%d budget=%.1f", c.profile, c.frameGenEnabled ? 1 : 0, c.crossGpuAuto ? 1 : 0, c.gpuBudgetTenthsMs / 10.0);
+            break;
+        }
+        case PR_TXFG_FRAMEGEN: {
+            auto c = singularity_txfg::LoadLive();
+            c.frameGenEnabled = !c.frameGenEnabled;
+            c.profile = singularity_txfg::ProfileCustom;
+            singularity_txfg::StoreLive(c);
+            singularity_txfg::SaveDefaultIni(c);
+            break;
+        }
+        case PR_TXFG_CROSSGPU: {
+            auto c = singularity_txfg::LoadLive();
+            c.crossGpuAuto = !c.crossGpuAuto;
+            c.profile = singularity_txfg::ProfileCustom;
+            singularity_txfg::StoreLive(c);
+            singularity_txfg::SaveDefaultIni(c);
+            break;
+        }
+        case PR_TXFG_BUDGET: {
+            auto c = singularity_txfg::LoadLive();
+            c.gpuBudgetTenthsMs = std::clamp(c.gpuBudgetTenthsMs + (dir >= 0 ? 5 : -5), 0, 100);
+            c.profile = singularity_txfg::ProfileCustom;
+            singularity_txfg::StoreLive(c);
+            singularity_txfg::SaveDefaultIni(c);
+            break;
+        }
+        case PR_TXFG_STATUS: return;
+        case PR_TXFG_RESTORE: {
+            singularity_txfg::LiveConfig c{};
+            singularity_txfg::ApplyProfilePreset(c, singularity_txfg::ProfileRecommended);
+            singularity_txfg::StoreLive(c);
+            singularity_txfg::SaveDefaultIni(c);
+            Log("VR panel: TXRFG restored to Recommended (OFF)");
+            break;
+        }
         case PR_NIS_SHARPEN:
         {
             const LONG oldMode = Rd(g_nis.mode);
@@ -9981,7 +10089,8 @@ void PanelAdjust(int row, int dir) {
             else                           g->pitchTenths += dir;
             break;
         }
-        case PR_BACK:         g_panelPage = g_panelPage == 12 ? g_panelImageParent : 0;
+        case PR_BACK:         g_panelPage = g_panelPage == 12 ? g_panelImageParent :
+                                            g_panelPage == 13 ? g_panelOptParent : 0;
                               g_panelRow = 0; return;
         default:
             // Always recoverable, by two independent routes: the panel is opened by holding a
@@ -14281,12 +14390,36 @@ void UpdateFromHeadset(IDirect3DDevice9* gameDev) {
     fei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     fei.layerCount = layerCount;
     fei.layers = layerCount ? layers : nullptr;
+#ifdef SINGULARITY_TXFG
+    bool txfgNativeFresh = false;
+    bool txfgSubstituted = false;
+    float txfgGpuMs = 0.0f;
+    if (cinemaQuadSubmitted || (frame && (monoCrop || frame->cineStereo || !frame->dup))) {
+        g_txfgRuntime.NoteDiscontinuity();
+    } else if (frame && layerCount == 1 && layers[0] == reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer)) {
+        txfgNativeFresh = true;
+        const bool swap = InterlockedCompareExchange(&g_swapEyes, 0, 0) != 0;
+        if (nisFrame) {
+            g_txfgRuntime.OnNativeStereoEyes(g_nis.rt.outTex[swap ? 1 : 0], g_nis.rt.outTex[swap ? 0 : 1],
+                                             layer, fs.predictedDisplayTime);
+        } else if (displaySrc) {
+            g_txfgRuntime.OnNativeSbs(displaySrc, swap, layer, fs.predictedDisplayTime);
+        }
+    } else if (!frame && fs.shouldRender && !cinemaQuadSubmitted && layerCount == 0) {
+        txfgSubstituted = g_txfgRuntime.TrySubstituteSynthetic(fs.predictedDisplayTime, fei, txfgGpuMs);
+        layerCount = fei.layerCount;
+    }
+#endif
     // The submission itself. For VDXR this is where the composed frame is handed to the runtime to
     // encode and stream, so a congested link or a backed-up compositor shows up HERE - and until
     // now it was pooled into "our work" alongside the game's own rendering.
     LARGE_INTEGER tXrEnd = Now();
     hotpath::scope xrSubmitScope(g_hotPathSampler, hotpath::Family::xr_submit);
     const XrResult frameEndResult=xrEndFrame(g_xrSession, &fei);
+#ifdef SINGULARITY_TXFG
+    g_txfgRuntime.AfterEndFrame(frameEndResult == XR_SUCCESS, txfgNativeFresh, txfgSubstituted,
+                                txfgGpuMs, fs.predictedDisplayTime, g_xrSubmitFrames + 1);
+#endif
     if(cinemaAuditCaptured)Log("cinema-eye-audit END xrEndFrame=%d; source capture is before D3D11 grading/compositor, not headset pixels",(int)frameEndResult);
     if(cinemaQuadSubmitted) {
         if(XR_FAILED(frameEndResult)) {

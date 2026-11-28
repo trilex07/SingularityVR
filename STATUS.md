@@ -1,3 +1,13 @@
+## 2026-11-28 — M11 TXRFG Win32 2x OpenXR Runtime Integration & Optimization UI (READY_FOR_PHYSICAL_ACCEPTANCE)
+
+- Completed TXRFG Win32 (`5804dc0`) OpenXR runtime integration (`spikes/view_matrix/txfg_xr_runtime.h`, `spikes/view_matrix/txfg_runtime_state.h`, `spikes/view_matrix/txfg_d3d11_bridge.h`, `spikes/view_matrix/d3d9.cpp`) adapted from PreSequelVR `0f992ed` to SingularityVR's dual-swapchain SBS/NIS architecture.
+- **Default OFF (`Recommended`)**: zero VRAM, zero GPU dispatches, bit-exact passthrough until enabled in the new **OPTIMIZATION (TXRFG)** VR Settings page (page 13, persisted to `%LOCALAPPDATA%\SingularityVR\txrfg-optimization.ini`, leaving `SingularityVR.ini` untouched).
+- **Depth/MV investigation**: UE3 D3D9Ex does not share `D24S8` depth to D3D11 or emit velocity/motion vectors; Depth/MV HSFG and M10 Neural Repair remain capability-gated OFF.
+- **Measured L1/L2 hardware GPU results (`test-txfg-d3d11-bridge.exe`, Win32 x86 D3D11)**:
+  - OpenXR 2x cadence + `XR_TIMEOUT_EXPIRED` compliance proof: `native=100 (45.2 fps)`, `synth=98 (44.3 fps)`, `total=89.5 fps`, `missed=2` (slot 1 warmup + slot 11 injected timeout), `sm=0x50`, `m12=0xE`.
+  - Full SingularityVR eye resolution (`2048x2160/eye`, incl. 4x GPU copies): `avg_gpu=0.78 ms`, `last_gpu=0.68 ms`, `avg_cpu_submit=0.70 ms`.
+- **MAIN Steam deployment**: `d3d9.dll` x86 PE32 `/O2` SHA-256 `AE2DADF78E8A51A9CC76FCEC45599A432C0E1EE7FBDD1E43A6A51131F071533E` deployed to Steam (`SingularityVR.ini` unchanged `F4E4F03D...`); preimage `B005699F...` backed up with `Rollback.ps1`. Physical headset acceptance PENDING.
+
 ## 2026-11-03 — Cinema bootstrap/caption correction, physical PENDING
 
 - One-shot 59171C58 capture succeeded. User sees captions only in RIGHT eye. Mono anchor bypassed stereo fitting; native-camera upload return bypassed the established caption witness.
