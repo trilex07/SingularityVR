@@ -4884,6 +4884,10 @@ static bool g_eyePositionsValid=false;
 XrSystemId g_xrSystem   = XR_NULL_SYSTEM_ID;
 ID3D11Device* g_dev11 = nullptr;
 ID3D11DeviceContext* g_ctx11 = nullptr;
+#ifdef SINGULARITY_TXFG
+#include "txfg_d3d11_bridge.h"
+static txrfg_interop::D3D11Bridge g_txfgBridge;
+#endif
 bool g_xrReady = false, g_xrRunning = false;
 
 // What the runtime recommends per eye, once known. Drives the resolution guidance now and the
