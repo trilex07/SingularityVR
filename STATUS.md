@@ -70,6 +70,12 @@ PE32 /O2 SHA-256 d949159a71e0e56bdebd018bc1a176dd234be70b29c83d1eb9193087fbfd4f7
   - Full SingularityVR eye resolution (`2048x2160/eye`, incl. 4x GPU copies): `avg_gpu=0.78 ms`, `last_gpu=0.68 ms`, `avg_cpu_submit=0.70 ms`.
 - **MAIN Steam deployment**: `d3d9.dll` x86 PE32 `/O2` SHA-256 `AE2DADF78E8A51A9CC76FCEC45599A432C0E1EE7FBDD1E43A6A51131F071533E` deployed to Steam (`SingularityVR.ini` unchanged `F4E4F03D...`); preimage `B005699F...` backed up with `Rollback.ps1`. Physical headset acceptance PENDING.
 
+## 2026-11-28 — OpenXR swapchain allocation failure
+
+- Steam/xrsim PID 40240 hit D3D11 texture creation errors after an NVIDIA TDR. The session kept ticking without submitting images, and the render path retried creation every frame.
+- A failed allocation now clears both eyes and defers retries for 500 ms. The failure log records the OpenXR result and D3D11 device status. Successful stereo still uses the same preferred sRGB formats.
+- L1 PASS on x86. `tools/tests/test-xr-swapchain-failure.ps1` compiles the production functions against controlled runtime responses. It verifies a failure in either eye, incomplete image enumeration, cooldown, recovery and stable-size reuse. Recreation of a device lost to a driver reset remains open.
+
 ## 2026-11-03 — Cinema bootstrap/caption correction, physical PENDING
 
 - One-shot 59171C58 capture succeeded. User sees captions only in RIGHT eye. Mono anchor bypassed stereo fitting; native-camera upload return bypassed the established caption witness.
