@@ -8122,6 +8122,12 @@ inline SHORT DebugKey(int vk) {
 // live above the renderer.
 #include "laser_sight.h"
 extern volatile LONG g_laserOn, g_laserLenUU, g_laserStyle;
+struct LaserProjection {
+    IDirect3DDevice9* device;
+    unsigned presentFrame;
+    CamMatSlot camera;
+};
+static thread_local LaserProjection g_laserProjection{};
 
 // The global anchor these slots override and seed from; defined with the gun transform.
 extern LONG g_gunAnchorFwd, g_gunAnchorRight, g_gunAnchorUp;
@@ -15608,6 +15614,20 @@ HRESULT StereoPairBody(IDirect3DDevice9* dev, DrawFn&& draw) {
     }
     ++g_drawsDuped;
     if (haveParallax) ++g_drawsDupedOffset;
+    // Preserve the main projection from the completed stereo world draw. Later
+    // post-processing can overwrite the shader constants before the overlay.
+    if (SUCCEEDED(hr) && g_haveLock && !Rd(g_inForeground) && Rd(g_laserOn)) {
+        const unsigned present = static_cast<unsigned>(Rd(g_sceneModeFrame)) + 1u;
+        if (g_laserProjection.device != dev || g_laserProjection.presentFrame != present) {
+            for (int i = 0; i < nSlots; ++i) {
+                const auto& camera = g_camMats[slots[i]];
+                if (camera.reg == g_lockedReg) {
+                    g_laserProjection = {dev, present, camera};
+                    break;
+                }
+            }
+        }
+    }
     return hr;
 }
 
@@ -30603,10 +30623,11 @@ void DrawLaserSight(IDirect3DDevice9* dev) {
     if (!InterlockedCompareExchange(&g_gunVerts, 0, 0)) return;    // no weapon in hand
     if (!InterlockedCompareExchange(&g_dupDraws, 0, 0)) return;    // stereo off: nowhere to place it
 
-    // A camera matrix, or there is no way to put a world point on the screen.
-    int slot = -1;
-    for (int i = 0; i < g_camMatUsed; ++i) if (g_camMats[i].valid) { slot = i; break; }
-    if (slot < 0) return;
+    if (g_scenePresentMode != vrscene::Mode::GameplayStereo ||
+        g_laserProjection.device != dev ||
+        g_laserProjection.presentFrame != static_cast<unsigned>(Rd(g_sceneModeFrame)))
+        return;
+    const auto& camera = g_laserProjection.camera;
     D3DVIEWPORT9 vp{};
     if (FAILED(dev->GetViewport(&vp)) || vp.Width < 4) return;
 
@@ -30650,8 +30671,8 @@ void DrawLaserSight(IDirect3DDevice9* dev) {
     const auto style = lasersight::ReadStyle(InterlockedCompareExchange(&g_laserStyle, 0, 0));
     for (int eye = 0; eye < 2; ++eye) {
         float m[16];
-        memcpy(m, g_camMats[slot].m, sizeof(m));
-        const int conv = g_camMats[slot].conv;
+        memcpy(m, camera.m, sizeof(m));
+        const int conv = camera.conv;
         // Exactly what StereoPairBody does, in the same order - the right eye is offset in WORLD space
         // before clip space is rescaled, or the offset lands in the wrong frame.
         if (eye) ApplyOffset(reinterpret_cast<Reg4*>(m), conv, g_eyeDeltaUU);
@@ -37782,6 +37803,7 @@ HRESULT STDMETHODCALLTYPE Hook_ResetDevice(IDirect3DDevice9* dev, D3DPRESENT_PAR
     InterlockedIncrement(&g_diagResetCount);
     if(pp){InterlockedExchange(&g_diagResetRequestW,LONG(pp->BackBufferWidth));InterlockedExchange(&g_diagResetRequestH,LONG(pp->BackBufferHeight));}
     if (pp && dev) GuardResetSize(pp);
+    g_laserProjection = {};
     ReleaseWristResources();
     g_cinemaWasActive=false;g_cinemaStereoToken=~0u;memset(g_cinemaNativeValid,0,sizeof g_cinemaNativeValid);
     ReleaseCutsceneMonoResources(); // DEFAULT-pool compose surface; rebuilt lazily
@@ -37792,6 +37814,7 @@ HRESULT STDMETHODCALLTYPE Hook_ResetDeviceEx(IDirect3DDevice9Ex* dev, D3DPRESENT
     InterlockedIncrement(&g_diagResetCount);
     if(pp){InterlockedExchange(&g_diagResetRequestW,LONG(pp->BackBufferWidth));InterlockedExchange(&g_diagResetRequestH,LONG(pp->BackBufferHeight));}
     if (pp && dev) GuardResetSize(pp);
+    g_laserProjection = {};
     ReleaseWristResources();
     g_cinemaWasActive=false;g_cinemaStereoToken=~0u;memset(g_cinemaNativeValid,0,sizeof g_cinemaNativeValid);
     ReleaseCutsceneMonoResources(); // DEFAULT-pool compose surface; rebuilt lazily
