@@ -19433,7 +19433,7 @@ int g_fgPrimeWindow = 16;             // ini [Render] FgPrimeWindowDraws
 volatile LONG g_fgWindowRejects = 0;  // matches refused BY this rule - see the per-second report
 
 inline bool FgMatchWindow() {
-    if (!Rd(g_rtIsScene) || g_boundShaderLayout.shadow) return false;
+    if (!vrscene::ForegroundColorDraw(Rd(g_rtIsScene)!=0,g_boundShaderLayout.shadow)) return false;
     if (Rd(g_inForeground)) {
         const LONG n = Rd(g_fgDrawCount);
         // The measured foreground pass is six to seven draws.  A larger run is
@@ -21546,7 +21546,10 @@ HRESULT STDMETHODCALLTYPE Hook_DrawIndexedPrim(IDirect3DDevice9* dev, D3DPRIMITI
     bool shortTmdAdmitted=false;
     if (InterlockedCompareExchange(&g_inForeground, 0, 0)) {
         const LONG k = InterlockedIncrement(&g_fgDrawCount);
-        FgLearnSignature(numVertices);
+        // A late depth clear can precede shadow and offscreen work. Those
+        // draws can fill the capped census before the first-person model arrives.
+        if (vrscene::ForegroundColorDraw(Rd(g_rtIsScene)!=0,g_boundShaderLayout.shadow))
+            FgLearnSignature(numVertices);
         if(Rd(g_cinematicSceneProbe) && k<=kFgSanePass)
             InterlockedIncrement(&g_cineProbeFgSeen);
         // Confirm the depth-clear boundary only after a known first-person

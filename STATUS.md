@@ -1,3 +1,9 @@
+## 2026-12-04 — Centurion first-pickup foreground census candidate
+
+- L1/L2 PASS. Indexed shadow and offscreen draws are excluded from the weapon/arms census.
+- Simulator pickup and reload hand appearance BLOCKED by the shared Borderlands 3 lab lease.
+- Evidence and the exact-profile replay are in [the Centurion handoff](docs/handoffs/centurion-first-pickup-20261204.md).
+
 ## 2026-11-03 — Cinema bootstrap/caption correction, physical PENDING
 
 - One-shot 59171C58 capture succeeded. User sees captions only in RIGHT eye. Mono anchor bypassed stereo fitting; native-camera upload return bypassed the established caption witness.
