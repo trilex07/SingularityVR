@@ -1,3 +1,19 @@
+## 2026-12-12 TXRFG stereo delivery
+
+L1_PASS and L2_PASS for the TXRFG branch based on d156eea1.
+Run `git submodule update --init third_party/txrfg` for the pinned
+5aab7a2 checkout. For an existing build check the cached external path
+or configure a new build tree. No player defaults or installed files changed.
+For an unusually long native pair, using the smoothed interval alone
+overstates velocity. Divide by the larger of measured and filtered times.
+Preserve existing admission limits, resets and damping on short frames.
+The x86 colour path keeps depth and neural repair off. It adds no waits.
+The default build script builds the initialized Win32 submodule with /MD.
+TXFG_WIN32_DIR remains an explicit override. Release DLL and D3D11 test
+built against the same pinned Win32 library. The synthetic runtime test
+submitted 100 native and 98 generated frames. No game or headset run.
+PE32 /O2 SHA-256 d949159a71e0e56bdebd018bc1a176dd234be70b29c83d1eb9193087fbfd4f72
+
 ## 2026-11-28 — M11 TXRFG Win32 2x OpenXR Runtime Integration & Optimization UI (READY_FOR_PHYSICAL_ACCEPTANCE)
 
 - Completed TXRFG Win32 (`5804dc0`) OpenXR runtime integration (`spikes/view_matrix/txfg_xr_runtime.h`, `spikes/view_matrix/txfg_runtime_state.h`, `spikes/view_matrix/txfg_d3d11_bridge.h`, `spikes/view_matrix/d3d9.cpp`) adapted from PreSequelVR `0f992ed` to SingularityVR's dual-swapchain SBS/NIS architecture.
