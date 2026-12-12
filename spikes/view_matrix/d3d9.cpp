@@ -200,6 +200,7 @@ static void BuildTmdAssemblyC(float C[4][4]);
 #include "damage_haptics.h"
 #include "psvr2_client.h"
 #include <d3d11.h>
+#include "svr_dlaa.h"
 #include <dinput.h>
 
 #define XR_USE_PLATFORM_WIN32
@@ -4885,6 +4886,8 @@ XrSystemId g_xrSystem   = XR_NULL_SYSTEM_ID;
 ID3D11Device* g_dev11 = nullptr;
 ID3D11DeviceContext* g_ctx11 = nullptr;
 #include "txfg_runtime_state.h"
+// Lifetime belongs to the XR loop. Do not join the helper under the DLL loader lock.
+static svr_dlaa::EyeDlaa* g_dlaaPass=nullptr;
 #ifdef SINGULARITY_TXFG
 #include "txfg_xr_runtime.h"
 static singularity_txfg::DirectOpenXrApi g_txfgXrApi;
@@ -4917,7 +4920,7 @@ static triggershot::ShotRunner g_shotRun;
 static SRWLOCK g_shotRunLock = SRWLOCK_INIT;
 
 static bool StartPsvr2TriggerClient() {
-    if ((!g_adaptiveTriggersEnabled && !(Rd(g_gazeEnabled) && (Rd(g_gazeWheel)||Rd(g_gazeNis)))) || !g_psvr2RuntimeCompatible || g_psvr2ClientStarted)
+    if ((!g_adaptiveTriggersEnabled && !(Rd(g_gazeEnabled) && (Rd(g_gazeWheel)||Rd(g_gazeNis)||(svr_dlaa::enabled&&svr_dlaa::foveated)))) || !g_psvr2RuntimeCompatible || g_psvr2ClientStarted)
         return false;
     char localAppData[MAX_PATH]{};
     if (FAILED(SHGetFolderPathA(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT,
@@ -5153,6 +5156,7 @@ void PumpXR() {
 #ifdef SINGULARITY_TXFG
                 g_txfgRuntime.Close();
 #endif
+                delete g_dlaaPass;g_dlaaPass=nullptr;
                 g_cinemaWorldAnchor.Reset();
                 g_cinemaReferenceChangeTime=0;
                 g_eyePositionsValid=false;
@@ -8351,7 +8355,7 @@ enum { PR_ENABLEVR = 0, PR_CUTSCENEVIEW, PR_CINEMAMATTE, PR_AIMMETHOD, PR_MOVEDI
        PR_OLED_PRESET,
        PR_HAPTICS, PR_HAPTIC_LEVEL, PR_GAZE_WHEEL, PR_GAZE_NIS, PR_STEREO_CINEMA,
        PR_GOTO_OPT, PR_TXFG_PROFILE, PR_TXFG_FRAMEGEN, PR_TXFG_CROSSGPU,
-       PR_TXFG_BUDGET, PR_TXFG_STATUS, PR_TXFG_RESTORE }; // append only
+       PR_TXFG_BUDGET, PR_TXFG_STATUS, PR_TXFG_RESTORE, PR_DLAA, PR_DLAA_HIGH, PR_DLAA_FOCUS, PR_DLAA_AREA }; // append only
 
 // ---- ⭐ run 165: pages, because eleven rows is a list you scroll rather than read ----
 //
@@ -8451,10 +8455,10 @@ const uint8_t kPageRows[kPanelPages][kPanelRowsMax] = {
     { PR_TUT_STEP, PR_TUT_LINE1, PR_TUT_LINE2, PR_TUT_LINE3, PR_TUT_LINE4,
       PR_TUT_PREVIOUS, PR_TUT_NEXT, PR_TUT_LANGUAGE, PR_TUT_BACK },
     { PR_NIS_SHARPEN, PR_NIS_STRENGTH, PR_OLED_PRESET, PR_TEXTURES, PR_GAZE_WHEEL, PR_GAZE_NIS, PR_STEREO_CINEMA, PR_GOTO_OPT, PR_BACK },
-    { PR_TXFG_PROFILE, PR_TXFG_FRAMEGEN, PR_TXFG_CROSSGPU, PR_TXFG_BUDGET, PR_TXFG_STATUS, PR_TXFG_RESTORE, PR_BACK },
+    { PR_TXFG_PROFILE, PR_TXFG_FRAMEGEN, PR_TXFG_CROSSGPU, PR_TXFG_BUDGET, PR_TXFG_STATUS, PR_DLAA, PR_DLAA_HIGH, PR_DLAA_FOCUS, PR_DLAA_AREA, PR_TXFG_RESTORE, PR_BACK },
 };
 // ADVANCED lost MENU CAM in run 180 and gained WEAPON FX in 181; DISPLAY gained MUZZLE FX in 189.
-const int kPageCount[kPanelPages] = { 13, 12, 5, 13, 10, 7, 13, 6, 8, 6, 3, 9, 9, 7 };
+const int kPageCount[kPanelPages] = { 13, 12, 5, 13, 10, 7, 13, 6, 8, 6, 3, 9, 9, 11 };
 
 // Width per page, so a two-row sub-page is not as wide as the root. Sized to the longest row/title/
 // footer the page can display, not to what it happens to show now - that is what keeps the box from
@@ -8624,6 +8628,12 @@ void PanelSaveRow(int rowId, const char* path) {
         case PR_TXFG_CROSSGPU:
         case PR_TXFG_BUDGET:
         case PR_TXFG_STATUS:
+        case PR_DLAA: WritePrivateProfileStringA("DLAA","Enabled",svr_dlaa::enabled?"1":"0",path);return;
+        case PR_DLAA_HIGH: WritePrivateProfileStringA("DLAA","HighPreset",svr_dlaa::highPreset?"1":"0",path);return;
+        case PR_DLAA_FOCUS: WritePrivateProfileStringA("DLAA","Foveated",svr_dlaa::foveated?"1":"0",path);return;
+        case PR_DLAA_AREA:
+            _snprintf_s(v,sizeof(v),_TRUNCATE,"%d",svr_dlaa::area.load());
+            WritePrivateProfileStringA("DLAA","Area",v,path);return;
         case PR_TXFG_RESTORE: return;
         // ⚠️ StartInVr is the panel's LIVE VR mode, saved so the state you leave it in is the next
         // cold start. BACKSPACE deliberately does not save - it is a toggle, not a setting, and a
@@ -8983,6 +8993,15 @@ void PanelRowText(int row, char* out, size_t cap) {
                              nFps / 10.0, sFps / 10.0, gpu / 100.0);
             break;
         }
+        case PR_DLAA:
+            _snprintf_s(out,cap,_TRUNCATE,"DLAA   %s",!svr_dlaa::enabled?"OFF":
+                svr_dlaa::state==svr_dlaa::Ready?"ON":svr_dlaa::state==svr_dlaa::Failed?"ERROR":"WARMUP");break;
+        case PR_DLAA_HIGH:
+            _snprintf_s(out,cap,_TRUNCATE,"DLAA PRESET   %s",svr_dlaa::highPreset?"HIGH K":"LOW F");break;
+        case PR_DLAA_FOCUS:
+            _snprintf_s(out,cap,_TRUNCATE,"DLAA FOVEATION   %s",!svr_dlaa::foveated?"OFF":svr_dlaa::gazeActive?"GAZE":"FIXED");break;
+        case PR_DLAA_AREA:
+            _snprintf_s(out,cap,_TRUNCATE,"DLAA AREA   %d%%",svr_dlaa::area.load());break;
         case PR_TXFG_RESTORE:
             _snprintf_s(out, cap, _TRUNCATE, "RESTORE RECOMMENDED (OFF)"); break;
         case PR_NIS_SHARPEN:
@@ -9497,7 +9516,20 @@ void PanelAdjust(int row, int dir) {
             break;
         }
         case PR_TXFG_STATUS: return;
+        case PR_DLAA:
+            svr_dlaa::enabled=!svr_dlaa::enabled;
+            if(svr_dlaa::enabled&&svr_dlaa::foveated)StartPsvr2TriggerClient();
+            break;
+        case PR_DLAA_HIGH:svr_dlaa::highPreset=!svr_dlaa::highPreset;break;
+        case PR_DLAA_FOCUS:
+            svr_dlaa::foveated=!svr_dlaa::foveated;
+            if(svr_dlaa::foveated&&svr_dlaa::enabled)StartPsvr2TriggerClient();
+            break;
+        case PR_DLAA_AREA:
+            if(svr_dlaa::foveated)svr_dlaa::area=std::clamp(svr_dlaa::area.load()+(dir<0?-1:1),20,60);
+            break;
         case PR_TXFG_RESTORE: {
+            svr_dlaa::enabled=false;svr_dlaa::highPreset=false;svr_dlaa::foveated=false;svr_dlaa::area=42;
             singularity_txfg::LiveConfig c{};
             singularity_txfg::ApplyProfilePreset(c, singularity_txfg::ProfileRecommended);
             singularity_txfg::StoreLive(c);
@@ -14061,7 +14093,8 @@ void UpdateFromHeadset(IDirect3DDevice9* gameDev) {
     // alternate-eye stereo keep the native path. NIS upscale uses recommended
     // output; NISSharpen keeps the actual captured eye resolution unchanged.
     float gazeX[2]{},gazeY[2]{};bool gazeValid[2]{};
-    if(frame&&Rd(g_gazeEnabled)&&Rd(g_gazeNis)&&Rd(g_nis.mode)==nis_upscale::kNISSharpen){
+    if(frame&&Rd(g_gazeEnabled)&&((Rd(g_gazeNis)&&Rd(g_nis.mode)==nis_upscale::kNISSharpen)||
+                                    (svr_dlaa::enabled&&svr_dlaa::foveated))){
         float direction[3]{};
         if(g_gazeReader.Read(direction))for(int eye=0;eye<2;++eye)
             gazeValid[eye]=GazeEyePixel(direction,frame->pose,frame->useDerived?frame->derived:frame->fov[eye],
@@ -14071,6 +14104,25 @@ void UpdateFromHeadset(IDirect3DDevice9* gameDev) {
     UINT nisOutW = 0, nisOutH = 0;
     const bool nisStereoSbs = frame && !frame->cineStereo && nis_upscale::IsStereoSbs(frame->dup,
         frame->stereo, frame->menuFlat, frame->cineFlat, g_srcW, g_srcH);
+    if(nisStereoSbs && displaySrc && svr_dlaa::enabled){
+        if(!g_dlaaPass)g_dlaaPass=new(std::nothrow) svr_dlaa::EyeDlaa;
+        if(g_dlaaPass){
+            svr_dlaa::Frame prediction{};
+            prediction.time=fs.predictedDisplayTime;
+            prediction.tracked=gazeValid[0]&&gazeValid[1];
+            for(int e=0;e<2;++e){
+                const auto& q=frame->pose[e].orientation;
+                const auto& f=frame->useDerived?frame->derived:frame->fov[e];
+                prediction.eyes[e].orientation={q.x,q.y,q.z,q.w};
+                prediction.eyes[e].fov={f.angleLeft,f.angleRight,f.angleUp,f.angleDown};
+                prediction.eyes[e].center={gazeX[e]/(g_srcW/2),gazeY[e]/g_srcH};
+            }
+            displaySrc=g_dlaaPass->Apply(g_dev11,g_ctx11,displaySrc,g_srcW,g_srcH,prediction);
+        }
+    }else if(!svr_dlaa::enabled&&g_dlaaPass){
+        delete g_dlaaPass;g_dlaaPass=nullptr;svr_dlaa::gazeActive=false;
+    }
+    if(!Rd(g_gazeNis))gazeValid[0]=gazeValid[1]=false;
     if (nisStereoSbs && displaySrc &&
         InterlockedCompareExchange(&g_nis.mode, 0, 0) != 0) {
         UINT fbW = g_srcW / 2, fbH = g_srcH;
@@ -38178,6 +38230,10 @@ void LoadIniSettings() {
     g_cinemaMutantAimAssist = GetPrivateProfileIntA("Render", "CinemaMutantAimAssist", 0, path) ? 1 : 0;
     g_gazeEnabled=GetPrivateProfileIntA("EyeTracking","Enabled",1,path)?1:0;
     g_gazeWheel=GetPrivateProfileIntA("EyeTracking","WeaponWheel",0,path)?1:0;
+    svr_dlaa::enabled=GetPrivateProfileIntA("DLAA","Enabled",0,path)!=0;
+    svr_dlaa::highPreset=GetPrivateProfileIntA("DLAA","HighPreset",0,path)!=0;
+    svr_dlaa::foveated=GetPrivateProfileIntA("DLAA","Foveated",0,path)!=0;
+    svr_dlaa::area=std::clamp(int(GetPrivateProfileIntA("DLAA","Area",42,path)),20,60);
     g_gazeNis=GetPrivateProfileIntA("EyeTracking","NisSharpen",0,path)?1:0;
     g_stereoCinema=GetPrivateProfileIntA("Render","CutsceneStereoCinema",0,path)?1:0;
     Log("gaze: enabled=%ld wheel=%ld sharpen=%ld; stereo cinema=%ld; PSVR2 Toolkit provider required",g_gazeEnabled,g_gazeWheel,g_gazeNis,g_stereoCinema);

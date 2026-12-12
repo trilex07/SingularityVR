@@ -1,3 +1,18 @@
+## 2026-12-12 Steam TXRFG and optional DLAA candidate
+
+L1_PASS and L2_PASS on c84dba8b with TXRFG 5aab7a2. Win32 release SHA-256
+AA382F23031233C31952A909F5B67720015CFC663B97D9357A8B0F3CEE226D97.
+Build spikes/view_matrix/build.ps1 against the Win32 MD library. Run
+test-txfg-d3d11-bridge and test-dlaa-area with the same x64 helper and
+NVIDIA runtime as PreSequelVR in svr_dlss next to the game proxy.
+The DLAA client is adapted from 73e44d5. Synthetic stereo submission and
+BGRA NGX checks passed at full size and 20, 42 and 60 percent.
+
+Optimization page controls are saved under DLAA. Both Enabled and
+Foveated default off. Motion is rotational, without game depth, object
+vectors or engine jitter. Check moving detail, menus, gaze and stereo
+stability in a separate game and headset run. L3 and L4 not run.
+
 ## 2026-12-12 TXRFG stereo delivery
 
 L1_PASS and L2_PASS for the TXRFG branch based on d156eea1.
