@@ -9934,6 +9934,7 @@ volatile LONG g_cutsceneLockCamera = 0;  // ini [Input] CutsceneLockCamera - off
 // and silently does nothing is worse than one that is not offered - and this session has produced
 // three of those already. SwapSticks IS live, because it is read per frame.
 int g_leftHanded = 0;                    // ini [Input] LeftHanded - read before bindings are built
+int g_simplePoseFallback = 0;            // ini [Input] SimplePoseFallback - default OFF, read before bindings
 
 // What the panel edits. Separate from g_leftHanded ON PURPOSE: changing the live value would swap
 // the gun to the other hand immediately while the BUTTON BINDINGS stayed where they were, because
@@ -10399,6 +10400,8 @@ bool InitXRInput() {
                 GetPrivateProfileIntA("Input", "LeftHanded", 0, path) ? 1 : 0;
             InterlockedExchange(&g_swapSticks,
                 GetPrivateProfileIntA("Input", "SwapSticks", 0, path) ? 1 : 0);
+            g_simplePoseFallback =
+                GetPrivateProfileIntA("Input", "SimplePoseFallback", 0, path) ? 1 : 0;
             if (g_leftHanded)
                 Log("input: LEFT-HANDED - gun and buttons mirrored. Sticks are NOT swapped (that is"
                     " SwapSticks). MENU stays on the LEFT controller: the Touch profile has no"
@@ -10717,12 +10720,22 @@ bool InitXRInput() {
         // expose the standard generic pose paths. Keep this profile deliberately pose-only: a
         // generic profile's face-button vocabulary is not uniform, so it must never poison the full
         // button suggestion with paths the runtime does not implement.
-        { "/interaction_profiles/khr/generic_controller", TouchBindingPath,
+        // 2026-11-07: this was `/interaction_profiles/khr/generic_controller`, which is not an
+        // OpenXR profile at all. xrsim and SteamVR both answered XR_ERROR_PATH_UNSUPPORTED (-22) on
+        // every startup, so the intended pose fallback never existed. The core-spec profile that
+        // carries grip/aim poses on both hands is khr/simple_controller. Suggesting it can change
+        // which profile a runtime binds for an unknown device, so it is opt-in.
+        { "/interaction_profiles/khr/simple_controller", TouchBindingPath,
           { nullptr, nullptr }, true },
     };
 
     int profilesAccepted = 0;
+    uint32_t acceptedBinds = 0;   // `nb` is the LAST profile tried, which may be a rejected one
     for (auto& prof : kProfiles) {
+        if (prof.poseOnly && !g_simplePoseFallback) {
+            Log("xrinput: pose-only fallback %s not suggested ([Input] SimplePoseFallback=0)", prof.path);
+            continue;
+        }
         nb = 0;
         bool overflow = false;
         // Every binding goes through here: mirror in Touch vocabulary first (run 170), translate to
@@ -10887,6 +10900,7 @@ bool InitXRInput() {
             continue;
         }
         ++profilesAccepted;
+        if (nb > acceptedBinds) acceptedBinds = nb;
         Log("xrinput: %u bindings suggested for %s", nb, prof.path);
     }
     if (!profilesAccepted) {
@@ -10922,7 +10936,7 @@ bool InitXRInput() {
             if(XR_FAILED(xrCreateActionSpace(g_xrSession,&sci,&g_gloveSpace[i])))g_gloveSpace[i]=XR_NULL_HANDLE;
         }
     }
-    Log("xrinput: %u bindings attached. Turn mode %s (%s). Walk direction %s. Hand poses %s.", nb,
+    Log("xrinput: %u bindings attached. Turn mode %s (%s). Walk direction %s. Hand poses %s.", acceptedBinds,
         g_turnMode == 1 ? "SNAP" : g_turnMode == 2 ? "SMOOTH" : "engine look-stick",
         g_turnMode == 1 ? "TurnAngle degrees per flick" :
         g_turnMode == 2 ? "TurnSpeed degrees per second, applied here" :
