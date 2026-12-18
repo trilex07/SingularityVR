@@ -1111,6 +1111,8 @@ CutsceneLockCamera=0
 ; ---------------------------------------------------------------------------
 LeftHanded=0
 SwapSticks=0
+; Opt-in pose-only OpenXR fallback profile (khr/simple_controller). 0 = not suggested.
+SimplePoseFallback=0
 ; L3+R3 recentre chord. Recording is a separate VR Settings action and is never
 ; toggled by the screenshot/recentre chord.
 RecenterChord=1
