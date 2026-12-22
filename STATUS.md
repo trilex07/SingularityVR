@@ -1,3 +1,26 @@
+## 2026-12-22 recovered Steam assets and diagnostic-only profile
+
+L1_PASS for guarded asset transactions and configuration checks. Local Steam
+installation verified. No Steam gameplay or headset result. No renderer build,
+publish step or change to the TXFG branch. The installed PE32 renderer still has
+SHA-256 AE2DADF78E8A51A9CC76FCEC45599A432C0E1EE7FBDD1E43A6A51131F071533E.
+
+The previous restore profile recorded absent assets for enabled controls. Four
+empty data folders were repopulated with 236 files verified against the signed
+1.1.165 catalog. The new missing-only recovery manifest has a fixed identity.
+The existing campaign allowlist is unchanged. The installation under Steam has
+52 vr-assets entries, 80 texture overrides, 66 8K entries and 38 remaster
+textures. Only Diagnostic/EquipmentWristTrace and Input/CenturionReloadProbe
+changed from 1 to 0. Keep manual reload, wrist HUD and quality settings intact.
+130 existing game files retained their hashes. Polish voice manifests are data,
+not a new native dubbing installation.
+
+The deployment was requested to persist. The private round trip and negative
+checks passed. The Steam restore point and receipt are in
+D:/projekty/singularity-restore-1222/rollback and the recovery report is
+D:/projekty/singularity-restore-1222/REPORT.md. Use that directory's Run.ps1
+-Action Check and Verify.py. Never replay a historical deployment over it.
+
 ## 2026-12-12 Steam TXRFG and optional DLAA candidate
 
 L1_PASS and L2_PASS on c84dba8b with TXRFG 5aab7a2. Win32 release SHA-256
