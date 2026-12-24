@@ -53,8 +53,8 @@ public:
                    unsigned eyeWidth, unsigned eyeHeight, DXGI_FORMAT format, LogFn logFn = nullptr) noexcept {
         const bool geometryChanged = (session_ != session || device_ != device ||
                                       eyeWidth_ != eyeWidth || eyeHeight_ != eyeHeight || format_ != format);
-        if (geometryChanged && initialized_) {
-            ReleaseGpuResources();
+        if (geometryChanged) {
+            if (initialized_) ReleaseGpuResources();
             initFailed_ = false;
         }
         api_ = &api;
@@ -296,12 +296,11 @@ public:
     std::uint64_t MissedSlots() const noexcept { return missedSlots_; }
     const txrfg_interop::D3D11Bridge& Bridge() const noexcept { return bridge_; }
 
+    // XR_SESSION_STATE_STOPPING: free everything but keep the Configure binding. The same session can
+    // reach READY again, and EnsureSwapchain does not reconfigure when the size is unchanged.
     void Close() noexcept {
         ReleaseGpuResources();
-        api_ = nullptr;
-        session_ = XR_NULL_HANDLE;
-        device_ = nullptr;
-        context_ = nullptr;
+        initFailed_ = false;
     }
 
 private:

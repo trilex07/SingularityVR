@@ -1,3 +1,11 @@
+## 2026-12-24 TXRFG after an OpenXR session restart (IMPLEMENTED_NOT_VERIFIED)
+
+STOPPING cleared the TXRFG binding and EnsureSwapchain does not reconfigure an unchanged size, so frame
+generation stayed off after the next READY. Close now frees resources and keeps the binding. A failed
+initialization is retried after a restart or a geometry change. The new restart case in test-txfg-d3d11-bridge
+fails on the old header and passes on the new one, built with mingw-w64 x64 under Wine against a stub txfg.h.
+The MSVC x86 build and the run against TXRFG 5aab7a2 are still required. L3 and L4 not run.
+
 ## 2026-12-22 recovered Steam assets and diagnostic-only profile
 
 L1_PASS for guarded asset transactions and configuration checks. Local Steam
