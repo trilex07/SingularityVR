@@ -17,6 +17,7 @@ static XrSwapchain g_swapchain[2]{};
 static ID3D11Texture2D** g_scImages[2]{};
 static uint32_t g_scImageCount[2]{};
 static uint32_t g_scWidth = 0, g_scHeight = 0;
+static DXGI_FORMAT g_scFormat = DXGI_FORMAT_UNKNOWN;
 static bool g_eyeFilled[2]{};
 static bool g_diagEnabled = false;
 static volatile LONG g_diagSwapchainCount = 0;
