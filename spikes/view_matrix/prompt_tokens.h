@@ -9,8 +9,10 @@ inline const char* Label(const char* token,std::size_t n,bool layout,bool right,
     const auto is=[&](const char* name){return std::strlen(name)==n&&!std::memcmp(token,name,n);};
     const char* grip=polish?(right?"PRAWY CHWYT":"LEWY CHWYT"):(right?"RIGHT GRIP":"LEFT GRIP");
     if(is("use"))return grip;
-    if(is("reload"))return layout?"(O)":grip;
-    if(layout&&is("health"))return "(X)";
+    // The reload layout follows the weapon hand: Cross/Circle on the right
+    // controller, Square/Triangle on the left one.
+    if(is("reload"))return !layout?grip:right?"(O)":polish?"TROJKAT":"TRIANGLE";
+    if(layout&&is("health"))return right?"(X)":polish?"KWADRAT":"SQUARE";
     if(layout&&is("jump"))return polish?"PRAWA GALKA W GORE":"RIGHT STICK UP";
     return nullptr;
 }

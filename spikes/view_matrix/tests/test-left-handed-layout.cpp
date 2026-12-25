@@ -28,7 +28,10 @@ int main(){
         assert(!std::strcmp(handedness::MirrorPath(true,result,back,sizeof(back)),b.canonical));
     }
     assert(handedness::MirrorPath(true,bindings[0].canonical,path,2)==bindings[0].canonical);
-    for(unsigned i=0;i<8;++i)assert(handedness::MirrorGameplayButton(bindings[i].canonical)==(i<3));
+    // The right-handed values are the ones used before the mode existed.
+    assert(handedness::Lateral(false,18)==18&&handedness::Lateral(true,18)==-18);
+    assert(handedness::Motor(false,0,3,7)==3&&handedness::Motor(false,1,3,7)==7);
+    assert(handedness::Motor(true,0,3,7)==7&&handedness::Motor(true,1,3,7)==3);
     for(bool left:{false,true}){
         const int aim=handedness::Aim(left),off=handedness::Off(left);
         assert(aim!=off&&aim+off==1);

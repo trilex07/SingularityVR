@@ -1097,8 +1097,9 @@ CutsceneLockCamera=0
 ; against the interaction profile. So the pause tap and the recentre long-press
 ; stay on the left thumb in both modes, and the startup log says so.
 ;
-; The face buttons mirror as PAIRS - x<->a and y<->b - so jump/crouch and
-; age/flashlight trade places with no collision. A mirror that swaps only the
+; The face buttons mirror as PAIRS - x<->a and y<->b - and as a COMPLETE set:
+; jump X, health/back Y, age A, pause B. Health used to move while pause stayed
+; on left Y, so one press healed and paused. A mirror that swaps only the
 ; HAND produces /user/hand/left/input/a/click, which does not exist, and
 ; xrSuggestInteractionProfileBindings is all-or-nothing: one bad path silently
 ; kills every binding. That is why left-handed mode logs each mirrored path.
@@ -1109,8 +1110,15 @@ CutsceneLockCamera=0
 ; If the gun swings through an arc with position frozen (TAB), the anchor is a
 ; PIVOT in the wrong place, not an offset with the wrong sign.
 ; ---------------------------------------------------------------------------
+; Body-worn items change sides with the hands: gun holster on the left hip, knife
+; on the right hip, spare ammo behind the right shoulder, heavy weapon behind the
+; left one. HolsterRight and HipKnifeLeftCm keep their values; the side is mirrored.
 LeftHanded=0
 SwapSticks=0
+; Also offer the Khronos simple controller profile (default 0). It has only a
+; trigger and a menu button per hand, so it gives poses, fire, impulse and menu,
+; not the whole game. Try it only when a runtime accepts neither Touch nor Index.
+SimplePoseFallback=0
 ; L3+R3 recentre chord. Recording is a separate VR Settings action and is never
 ; toggled by the screenshot/recentre chord.
 RecenterChord=1

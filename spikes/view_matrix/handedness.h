@@ -11,12 +11,11 @@ inline bool WheelButton(bool left,bool physicalL3,bool physicalR3){return left?p
 inline bool WheelVeto(bool left,bool physicalL3,bool physicalR3){return left?physicalR3:physicalL3;}
 inline unsigned Wrist(int side){return side==0?9u:51u;}
 inline const char* WristName(int side){return side==0?"l_arm_wrist":"r_arm_wrist";}
-inline bool MirrorGameplayButton(const char* path){
-    // Face/menu actions keep their physical names: Triangle remains pause,
-    // Circle remains reload/back. Mirroring them aliases reload with pause.
-    return path&&(std::strstr(path,"/input/trigger/")||
-        std::strstr(path,"/input/squeeze/")||std::strstr(path,"/input/thumbstick/"));
-}
+// Body-relative lateral offset (+ = right) of something worn on the weapon side.
+inline float Lateral(bool left,float right){return left?-right:right;}
+// XInput carries a heavy (left) and a light (right) motor. The light one is the
+// weapon-hand motor of the right-handed layout and follows the weapon.
+inline long Motor(bool left,int side,long low,long high){return side==Aim(left)?high:low;}
 inline const char* MirrorPath(bool left,const char* path,char* out,size_t capacity){
     if(!left||!path||std::strstr(path,"/input/menu/click"))return path;
     struct Swap {const char* from;const char* to;};

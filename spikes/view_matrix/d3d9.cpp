@@ -1,5 +1,6 @@
 ﻿#include "two_hand_grip.h"
 #include "handedness.h"
+#include "xr_binding_profiles.h"
 #include "tmd_gravity_grip.h"
 #include "tmd_visual_audit.h"
 static bool g_tmdVisualAudit=false;
@@ -10183,17 +10184,17 @@ void PanelAdjust(int row, int dir) {
 // right is reserved by the runtime. Both have caught people out; neither is a runtime error, the
 // binding is just silently ignored.
 PadButtonAction g_padButtons[] = {
-    { "jump",       "Jump",           "/user/hand/right/input/a/click",          "Jump",       XI_A,         XR_NULL_HANDLE, false, false },
-    { "health",     "Health",         "/user/hand/right/input/b/click",          "Health",     (WORD)vrinput::kCircleHealthMask, XR_NULL_HANDLE, false, false },
-    { "use",        "Use / reload",   "/user/hand/right/input/squeeze/value",    "Use",        XI_X,         XR_NULL_HANDLE, false, false },
-    { "antigrav",   "Anti-gravity",   "/user/hand/right/input/thumbstick/click", "AntiGrav",   XI_RTHUMB,    XR_NULL_HANDLE, false, false },
-    { "impulse",    "Impulse",        "/user/hand/left/input/trigger/value",     "Impulse",    XI_RSHOULDER, XR_NULL_HANDLE, false, false },
-    { "ageyoung",   "Age / renovate", "/user/hand/left/input/x/click",           "AgeYoung",   XI_LSHOULDER, XR_NULL_HANDLE, false, false },
+    { "jump",       "Jump",           xrbind::Path("jump"),          "Jump",       XI_A,         XR_NULL_HANDLE, false, false },
+    { "health",     "Health",         xrbind::Path("health"),          "Health",     (WORD)vrinput::kCircleHealthMask, XR_NULL_HANDLE, false, false },
+    { "use",        "Use / reload",   xrbind::Path("use"),    "Use",        XI_X,         XR_NULL_HANDLE, false, false },
+    { "antigrav",   "Anti-gravity",   xrbind::Path("antigrav"), "AntiGrav",   XI_RTHUMB,    XR_NULL_HANDLE, false, false },
+    { "impulse",    "Impulse",        xrbind::Path("impulse"),     "Impulse",    XI_RSHOULDER, XR_NULL_HANDLE, false, false },
+    { "ageyoung",   "Age / renovate", xrbind::Path("ageyoung"),           "AgeYoung",   XI_LSHOULDER, XR_NULL_HANDLE, false, false },
     // Left Y is Triangle/menu.  Keep the legacy row for profile compatibility, but do not let it
     // become the old flashlight/panel action or leak D-pad input into the native pause menu.
-    { "flashlight", "Flashlight",     "/user/hand/left/input/y/click",           "Flashlight", 0,          XR_NULL_HANDLE, false, false },
-    { "dash",       "Dash",           "/user/hand/left/input/thumbstick/click",  "Dash",       XI_LTHUMB,    XR_NULL_HANDLE, false, false },
-    { "menu",       "Menu",           "/user/hand/left/input/menu/click",        "Menu",       XI_START,     XR_NULL_HANDLE, true,  false },
+    { "flashlight", "Flashlight",     xrbind::Path("flashlight"),           "Flashlight", 0,          XR_NULL_HANDLE, false, false },
+    { "dash",       "Dash",           xrbind::Path("dash"),  "Dash",       XI_LTHUMB,    XR_NULL_HANDLE, false, false },
+    { "menu",       "Menu",           xrbind::Path("menu"),        "Menu",       XI_START,     XR_NULL_HANDLE, true,  false },
 };
 const int kPadButtonCount = (int)(sizeof(g_padButtons) / sizeof(g_padButtons[0]));
 inline int AimHand();
@@ -10325,8 +10326,8 @@ volatile LONG g_cutsceneLockCamera = 0;  // ini [Input] CutsceneLockCamera - off
 // reported it forced them to aim or move with the wrong hand, and Valve separated them in Update
 // 1.2. Copying the fixed version rather than the shipped one.
 //
-//   LeftHanded  gun/TMD, trigger/grip and wheel roles exchange physical hands.
-//               Face/menu controls retain their physical buttons; sticks do not exchange.
+//   LeftHanded  gun/TMD, trigger/grip, face button and wheel roles exchange physical hands.
+//               The menu button stays on the left controller; sticks do not exchange.
 //   SwapSticks  movement and turning trade sticks. Nothing else changes.
 //
 // ⚠️ LeftHanded is available in VR settings and needs a relaunch, and that is not laziness: OpenXR binding
@@ -10341,6 +10342,7 @@ int g_leftHanded = 0;                    // ini [Input] LeftHanded - read before
 // those are frozen at attach. A half-applied handedness is worse than one that waits - so the panel
 // moves this, PanelSave writes it, and the next launch reads it into both.
 int g_leftHandedPending = 0;
+int g_simplePoseFallback = 0;            // ini [Input] SimplePoseFallback - default OFF, read before bindings
 // TEXTURES row: tier index into {"2x","4K","8K"} for Binaries\texture_override.ini
 // [TextureQuality] Quality. Read once at startup by the texture injector;
 // the PENDING/APPLIED pair follows the LEFT HANDED precedent (restart marker).
@@ -10349,7 +10351,6 @@ volatile LONG g_swapSticks = 0;          // ini [Input] SwapSticks - live, on th
 
 // Which hand the gun and aim follow. The only thing the four aim sites need to know.
 inline int AimHand() { return handedness::Aim(g_leftHanded!=0); }
-static bool TriggerHandTracked(){return g_handPoseValid[AimHand()]&&g_handPositionValid[AimHand()];}
 
 // ---- ⚠️ run 180: the shortest angle between two UE3 yaws. Two sites had this WRONG ----
 //
@@ -10438,46 +10439,7 @@ extern float g_aimPoseSignX, g_aimPoseSignY;
 //
 // Returns nullptr for a control this profile does not have, so it is SKIPPED rather than poisoning
 // the whole suggestion.
-static const char* IndexBindingPath(const char* p, bool sensorRole, char* buf, size_t cap) {
-    if (!p) return nullptr;
-    const char* hand;
-    if      (strncmp(p, "/user/hand/left/",  16) == 0) hand = "/user/hand/left";
-    else if (strncmp(p, "/user/hand/right/", 17) == 0) hand = "/user/hand/right";
-    else return p;                                   // unhanded path - nothing to translate
-    const char* comp = p + strlen(hand);             // "/input/..." or "/output/..."
-
-    // The face buttons are NOT a mirror here: Index carries a and b on both hands, so left/x and
-    // left/y simply become left/a and left/b. Composed with the run-170 left-handed mirror (which
-    // runs first, in Touch vocabulary) this yields a plain hand swap, which is what Index wants.
-    static const struct { const char* from; const char* to; } kMap[] = {
-        { "/input/x/click",    "/input/a/click"        },
-        { "/input/y/click",    "/input/b/click"        },
-        { "/input/x/touch",    "/input/a/touch"        },
-        { "/input/y/touch",    "/input/b/touch"        },
-        // No menu button on this profile. `system/click` is the closest match and the spec flags it
-        // "may not be available for application use" - SteamVR reserves it - so a firm press on the
-        // trackpad carries menu instead. It needs deliberate pressure, which suits a button whose
-        // long-press recentres.
-        { "/input/menu/click", "/input/trackpad/force" },
-    };
-    for (auto& m : kMap)
-        if (strcmp(comp, m.from) == 0) {
-            _snprintf_s(buf, cap, _TRUNCATE, "%s%s", hand, m.to);
-            return buf;
-        }
-
-    if (strcmp(comp, "/input/thumbrest/touch") == 0) return nullptr;   // no thumbrest on Index
-    if (!sensorRole && strcmp(comp, "/input/squeeze/value") == 0) {
-        _snprintf_s(buf, cap, _TRUNCATE, "%s/input/squeeze/force", hand);
-        return buf;
-    }
-    // trigger/value, trigger/touch, thumbstick (+click/touch), a/b click+touch, aim/pose and
-    // output/haptic are spelled identically on both profiles.
-    return p;
-}
-
-// Touch is the vocabulary the tables are written in, so its translation is the identity.
-static const char* TouchBindingPath(const char* p, bool, char*, size_t) { return p; }
+// The mappers and the canonical control table live in xr_binding_profiles.h.
 
 bool InitXRInput() {
     g_tmdGravityLatch={};
@@ -10801,8 +10763,10 @@ bool InitXRInput() {
                 GetPrivateProfileIntA("Input", "LeftHanded", 0, path) ? 1 : 0;
             InterlockedExchange(&g_swapSticks,
                 GetPrivateProfileIntA("Input", "SwapSticks", 0, path) ? 1 : 0);
+            g_simplePoseFallback =
+                GetPrivateProfileIntA("Input", "SimplePoseFallback", 0, path) ? 1 : 0;
             if (g_leftHanded)
-                Log("input: LEFT-HANDED - gun L, TMD R, wheel L3, Use L1, ammo right shoulder; face/menu buttons retain physical names. Sticks are NOT swapped (that is"
+                Log("input: LEFT-HANDED - gun L, TMD R, wheel L3, Use L1, ammo right shoulder, holster left hip; face buttons mirror A-X and B-Y, pause on right B. Sticks are NOT swapped (that is"
                     " SwapSticks). MENU stays on the LEFT controller: the Touch profile has no"
                     " right-hand menu/click and system/click is reserved by the runtime.");
             {
@@ -11063,9 +11027,8 @@ bool InitXRInput() {
     //   pause tap and the recentre long-press therefore stay on the left thumb in both modes, and a
     //   left-handed player has to be told rather than left to hunt for it.
     //
-    // The face buttons mirror cleanly as PAIRS - x<->a and y<->b - so jump/crouch and
-    // age/flashlight simply trade places with no collision. That is why a whole-table mirror works
-    // here at all.
+    // The face buttons mirror cleanly as PAIRS - x<->a and y<->b - and only as a COMPLETE set.
+    // Health used to move to left Y while Triangle/pause stayed there, so one press did both.
     // ---- ⚠️ run 172: the face buttons need the COMPONENT swapped too, not just the hand ----
     //
     // First version swapped only the hand and produced `/user/hand/left/input/a/click`, which does
@@ -11078,9 +11041,8 @@ bool InitXRInput() {
     //
     // The mapping was already written down correctly - "x<->a and y<->b" - and then not implemented.
     // Mirroring a Touch binding is a swap of the hand AND of the face-button name together.
-    auto mirrorHand = [&](const char* p, char* buf, size_t cap) -> const char* {
-        return handedness::MirrorPath(g_leftHanded!=0,p,buf,cap);
-    };
+    // The rows, the mirror and the per-profile translation are in xr_binding_profiles.h, where
+    // tests/test-xr-binding-profiles.cpp checks every action on every profile in both layouts.
 
     // ---- run 274: one pass per interaction profile ----
     //
@@ -11088,27 +11050,30 @@ bool InitXRInput() {
     // along that gets suggested first, and the new one that is additional.
     static const struct {
         const char* path;
-        const char* (*map)(const char*, bool, char*, size_t);
+        xrbind::Mapper map;
         const char* extraGrasp[2];   // profile-only grasp sources; nullptr entries are skipped
-        bool poseOnly;               // generic fallback: suggest only pose bindings
+        bool optional;               // suggested only with [Input] SimplePoseFallback=1
     } kProfiles[] = {
-        { "/interaction_profiles/oculus/touch_controller", TouchBindingPath, { nullptr, nullptr }, false },
-        { "/interaction_profiles/valve/index_controller",  IndexBindingPath,
+        { xrbind::kTouch, xrbind::TouchPath, { nullptr, nullptr }, false },
+        { xrbind::kIndex, xrbind::IndexPath,
           // Index has a trackpad where Touch has a thumbrest. A thumb parked on it is exactly the
           // "somebody is holding this" signal run 82 widened grasp to catch, so it belongs here for
           // the same reason thumbrest/touch does on Touch.
           { "/user/hand/left/input/trackpad/touch", "/user/hand/right/input/trackpad/touch" }, false },
-        // PSVR2 Sense is exposed by SteamVR through a runtime-selected compatibility profile.
-        // Some runtime versions do not advertise Touch/Index for the left Sense controller, but do
-        // expose the standard generic pose paths. Keep this profile deliberately pose-only: a
-        // generic profile's face-button vocabulary is not uniform, so it must never poison the full
-        // button suggestion with paths the runtime does not implement.
-        { "/interaction_profiles/khr/generic_controller", TouchBindingPath,
-          { nullptr, nullptr }, true },
+        // The former third entry, khr/generic_controller, is not a core profile. It needs an
+        // extension this instance never enables, so every runtime rejected it. The core profile
+        // with poses on both hands is khr/simple_controller. Suggesting it can change which
+        // profile a runtime picks, so it stays opt-in.
+        { xrbind::kSimple, xrbind::SimplePath, { nullptr, nullptr }, true },
     };
 
     int profilesAccepted = 0;
+    uint32_t acceptedBinds = 0;   // nb is the LAST profile tried, which may be a rejected one
     for (auto& prof : kProfiles) {
+        if (prof.optional && !g_simplePoseFallback) {
+            Log("xrinput: fallback %s not suggested ([Input] SimplePoseFallback=0)", prof.path);
+            continue;
+        }
         nb = 0;
         bool overflow = false;
         // Every binding goes through here: mirror in Touch vocabulary first (run 170), translate to
@@ -11117,8 +11082,8 @@ bool InitXRInput() {
         auto add = [&](XrAction act, const char* canonical, bool handed, bool sensorRole) {
             if (act == XR_NULL_HANDLE || !canonical) return;
             char mb[64], pb[64];
-            const char* path = handed ? mirrorHand(canonical, mb, sizeof(mb)) : canonical;
-            path = prof.map(path, sensorRole, pb, sizeof(pb));
+            const char* path = xrbind::Resolve(prof.map, g_leftHanded != 0, canonical, handed,
+                                               sensorRole, mb, sizeof(mb), pb, sizeof(pb));
             if (!path) return;                       // not present on this profile - skip it
             XrPath p;
             if (!XrPathOf(path, &p)) return;
@@ -11126,22 +11091,18 @@ bool InitXRInput() {
             binds[nb].action = act; binds[nb].binding = p; ++nb;
         };
 
-        struct { XrAction a; const char* p; bool handed; } fixed[] = {
-            { g_actMove,    "/user/hand/left/input/thumbstick",     false },  // sticks never mirror
-            { g_actTurn,    "/user/hand/right/input/thumbstick",    false },
-            { g_actFire,    "/user/hand/right/input/trigger/value", true  },
-            { g_actAltFire, "/user/hand/left/input/trigger/value",  true  },
-            { g_actUiSelect,"/user/hand/right/input/a/click",false },
-            { g_actUiBack,"/user/hand/right/input/b/click",false },
+        const struct { XrAction a; const char* row; } fixed[] = {
+            { g_actMove, "move" }, { g_actTurn, "turn" },   // sticks never mirror
+            { g_actFire, "fire" }, { g_actAltFire, "altfire" },
+            { g_actUiSelect, "ui_select" }, { g_actUiBack, "ui_back" },
             // PSVR2 Sense vocabulary under SteamVR/OpenXR: left Y is Triangle.
-            { g_actTriangle,"/user/hand/left/input/y/click",false },
-            { g_actL3,"/user/hand/left/input/thumbstick/click",false },
-            { g_actR3,"/user/hand/right/input/thumbstick/click",false },
+            { g_actTriangle, "triangle" },
+            { g_actL3, "l3" }, { g_actR3, "r3" },
         };
-        if (!prof.poseOnly)
-            for (auto& f : fixed) add(f.a, f.p, f.handed, false);
+        for (auto& f : fixed)
+            if (const auto* row = xrbind::Find(f.row)) add(f.a, row->path, row->mirrored, false);
 
-        for (int i = 0; !prof.poseOnly && i < kPadButtonCount; ++i) {
+        for (int i = 0; i < kPadButtonCount; ++i) {
             // Printed only in left-handed mode, and only because the suggest call is ALL-OR-NOTHING:
             // when it fails there is no way to tell which of the paths was the bad one, which is
             // exactly the position run 172 was in. A dozen lines once at startup is worth not being
@@ -11153,29 +11114,26 @@ bool InitXRInput() {
             // that is never suggested.
             if (g_leftHanded) {
                 char mb[64], pb[64];
-                const char* f = prof.map(handedness::MirrorGameplayButton(g_padButtons[i].path)?mirrorHand(g_padButtons[i].path, mb, sizeof(mb)):g_padButtons[i].path,
-                                         false, pb, sizeof(pb));
+                const char* f = xrbind::Resolve(prof.map, true, g_padButtons[i].path, true, false,
+                                                mb, sizeof(mb), pb, sizeof(pb));
                 Log("  mirrored binding [%s]: %-40s -> %s", strrchr(prof.path, '/') + 1,
                     g_padButtons[i].path, f ? f : "(not on this profile)");
             }
-            add(g_padButtons[i].action, g_padButtons[i].path,
-                handedness::MirrorGameplayButton(g_padButtons[i].path), false);
+            add(g_padButtons[i].action, g_padButtons[i].path, true, false);
         }
         const char* hp[2] = { "/user/hand/left/output/haptic", "/user/hand/right/output/haptic" };
-        if (!prof.poseOnly) {
-            for (int i = 0; i < 2; ++i) {
-                add(g_actHaptic, hp[i], false, false);
-                Log("openxr: bound haptic output [%s] for hand %d on profile [%s]",
-                    hp[i], i, prof.path);
-            }
+        for (int i = 0; i < 2; ++i) {
+            add(g_actHaptic, hp[i], false, false);
+            Log("openxr: bound haptic output [%s] for hand %d on profile [%s]",
+                hp[i], i, prof.path);
         }
 
         // Unlike grasp, this is an intentional press. On Index the profile mapper translates
         // squeeze/value to squeeze/force for button intent; on Touch it remains squeeze/value.
         const char* wp[2] = { "/user/hand/left/input/squeeze/value",
                               "/user/hand/right/input/squeeze/value" };
-        if (!prof.poseOnly) for (int i = 0; i < 2; ++i) add(g_actGrip, wp[i], false, false);
-        if(g_gloveExperiment && !prof.poseOnly)
+        for (int i = 0; i < 2; ++i) add(g_actGrip, wp[i], false, false);
+        if(g_gloveExperiment)
             for(int i=0;i<2;++i)add(g_actGloveSqueeze,wp[i],false,false);
 
         // ⚠️ Run 82: thumbrest + trigger alone was TOO NARROW. The log caught it outright -
@@ -11203,10 +11161,8 @@ bool InitXRInput() {
                                "/user/hand/right/input/b/touch",
                                "/user/hand/left/input/squeeze/value",
                                "/user/hand/right/input/squeeze/value" };
-        if (!prof.poseOnly) {
-            for (int i = 0; i < 12; ++i) add(g_actGrasp, gp[i], false, true);
-            for (auto& xg : prof.extraGrasp) add(g_actGrasp, xg, false, true);
-        }
+        for (int i = 0; i < 12; ++i) add(g_actGrasp, gp[i], false, true);
+        for (auto& xg : prof.extraGrasp) add(g_actGrasp, xg, false, true);
 
         // Exactly two sources, and nothing else may be added here. The moment this accepts a second
         // surface it stops meaning "a finger is on the trigger" and becomes another copy of grasp.
@@ -11215,12 +11171,12 @@ bool InitXRInput() {
         // the run-156 veto was inert on that hardware because this action had no fallback.
         const char* tp[2] = { "/user/hand/left/input/trigger/touch",
                               "/user/hand/right/input/trigger/touch" };
-        if (!prof.poseOnly) for (int i = 0; i < 2; ++i) add(g_actTrigTouch, tp[i], false, true);
+        for (int i = 0; i < 2; ++i) add(g_actTrigTouch, tp[i], false, true);
 
         // Same rule as trigtouch above: exactly two sources. One question, one sensor, one hand.
         const char* sp[2] = { "/user/hand/left/input/thumbstick/touch",
                               "/user/hand/right/input/thumbstick/touch" };
-        if (!prof.poseOnly) for (int i = 0; i < 2; ++i) add(g_actStickTouch, sp[i], false, true);
+        for (int i = 0; i < 2; ++i) add(g_actStickTouch, sp[i], false, true);
 
         // Prefer the runtime's controller aim pose, but accept grip pose as a fallback. SteamVR's
         // PSVR2 bridge has shipped versions where the left Sense controller exposed grip pose while
@@ -11235,7 +11191,7 @@ bool InitXRInput() {
         }
 
         const uint32_t legacyBindingCount = nb;
-        if (g_pointingPose != XR_NULL_HANDLE && prof.map == TouchBindingPath) {
+        if (g_pointingPose != XR_NULL_HANDLE && prof.map == xrbind::TouchPath) {
             add(g_pointingPose, pp[0], false, false);
             add(g_pointingPose, pp[1], false, false);
         }
@@ -11284,6 +11240,7 @@ bool InitXRInput() {
             continue;
         }
         ++profilesAccepted;
+        if (nb > acceptedBinds) acceptedBinds = nb;
         Log("xrinput: %u bindings suggested for %s", nb, prof.path);
     }
     if (!profilesAccepted) {
@@ -11329,7 +11286,7 @@ bool InitXRInput() {
             if(XR_FAILED(xrCreateActionSpace(g_xrSession,&sci,&g_gloveSpace[i])))g_gloveSpace[i]=XR_NULL_HANDLE;
         }
     }
-    Log("xrinput: %u bindings attached. Turn mode %s (%s). Walk direction %s. Hand poses %s.", nb,
+    Log("xrinput: %u bindings attached. Turn mode %s (%s). Walk direction %s. Hand poses %s.", acceptedBinds,
         g_turnMode == 1 ? "SNAP" : g_turnMode == 2 ? "SMOOTH" : "engine look-stick",
         g_turnMode == 1 ? "TurnAngle degrees per flick" :
         g_turnMode == 2 ? "TurnSpeed degrees per second, applied here" :

@@ -21,7 +21,7 @@ The rules in the project guide still apply: one behavioural change per build, de
 | SV-01 | P1 | DONE | Frame generation stayed off after STOPPING then READY |
 | SV-02 | P1 | DONE | A failed right-eye swapchain leaves a half-created state |
 | SV-03 | P1 | OPEN | PumpXR handles only READY and STOPPING |
-| SV-04 | P2 | ELSEWHERE | Invalid controller profile khr/generic_controller |
+| SV-04 | P2 | DONE | Invalid controller profile khr/generic_controller |
 | SV-05 | P2 | DONE | The menu trace logs every alternating draw from the render thread |
 | SV-06 | P2 | OPEN | Infinite wait on the game thread, and release after a failed wait |
 | SV-07 | P2 | OPEN | Busy spin on the GPU fence for up to 100 ms |
@@ -69,7 +69,8 @@ spikes/view_matrix/d3d9.cpp:5139  void PumpXR() {
 
 ### SV-04: Invalid controller profile khr/generic_controller
 
-P2, ELSEWHERE
+P2, DONE in the commit "Bind every control from one table in both hand layouts". khr/simple_controller replaces it, opt-in with
+Input/SimplePoseFallback=1. test-xr-binding-profiles checks every path against the registry component list. No runtime was asked to accept it.
 
 ```text
 spikes/view_matrix/d3d9.cpp:11084  { "/interaction_profiles/khr/generic_controller", TouchBindingPath,
