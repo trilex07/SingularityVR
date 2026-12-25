@@ -8216,7 +8216,14 @@ inline SHORT DebugKey(int vk) {
 // The laser toggle, defined with the drawing code it controls. Declared here because the PANEL owns
 // it - a panel-backed setting has to be visible to the row text, the adjust and the save, all of which
 // live above the renderer.
-extern volatile LONG g_laserOn, g_laserLenUU;
+#include "laser_sight.h"
+extern volatile LONG g_laserOn, g_laserLenUU, g_laserStyle;
+struct LaserProjection {
+    IDirect3DDevice9* device;
+    unsigned presentFrame;
+    CamMatSlot camera;
+};
+static thread_local LaserProjection g_laserProjection{};
 
 // The global anchor these slots override and seed from; defined with the gun transform.
 extern LONG g_gunAnchorFwd, g_gunAnchorRight, g_gunAnchorUp;
@@ -8726,6 +8733,9 @@ void PanelSaveRow(int rowId, const char* path) {
             WritePrivateProfileStringA("Input", "AimMethod", v, path); return;
         case PR_LASER:
             _snprintf_s(v, sizeof(v), _TRUNCATE, "%ld",
+                        InterlockedCompareExchange(&g_laserStyle, 0, 0));
+            WritePrivateProfileStringA("Render", "LaserSightStyle", v, path);
+            _snprintf_s(v, sizeof(v), _TRUNCATE, "%ld",
                         InterlockedCompareExchange(&g_laserOn, 0, 0));
             WritePrivateProfileStringA("Render", "LaserSight", v, path); return;
         // ⭐ run 217: every occupied slot is written on any weapon row, not just the one being edited.
@@ -9110,10 +9120,13 @@ void PanelRowText(int row, char* out, size_t cap) {
             _snprintf_s(out, cap, _TRUNCATE, "CINEMA MATTE   %s",
                         InterlockedCompareExchange(&g_sceneCinemaMask, 0, 0) ? "ON" : "OFF");
             break;
-        case PR_LASER:
+        case PR_LASER: {
+            const char* labels[] = {"BEAM", "THIN", "DOT"};
             _snprintf_s(out, cap, _TRUNCATE, "LASER SIGHT    %s",
-                        InterlockedCompareExchange(&g_laserOn, 0, 0) ? "ON" : "OFF");
+                        InterlockedCompareExchange(&g_laserOn, 0, 0) ?
+                            labels[lasersight::ReadStyle(InterlockedCompareExchange(&g_laserStyle, 0, 0))] : "OFF");
             break;
+        }
         // The weapon rows report NO WEAPON rather than a stale number when nothing is latched, because
         // adjusting a value that belongs to a gun you are not holding is the confusing case.
         case PR_ALIGNGUN: {
@@ -10173,10 +10186,13 @@ void PanelAdjust(int row, int dir) {
         case PR_GOTO_TMDBONE: g_panelPage = 7; g_panelRow = 0; return;
         case PR_GOTO_TMDMESH: g_panelPage = 8; g_panelRow = 0; return;
         case PR_BACK_TMD:     g_panelPage = 6; g_panelRow = 0; return;
-        case PR_LASER:
-            InterlockedExchange(&g_laserOn,
-                                InterlockedCompareExchange(&g_laserOn, 0, 0) ? 0 : 1);
+        case PR_LASER: {
+            const int next = lasersight::StepMode(InterlockedCompareExchange(&g_laserOn, 0, 0) != 0,
+                lasersight::ReadStyle(InterlockedCompareExchange(&g_laserStyle, 0, 0)), dir);
+            if (next) InterlockedExchange(&g_laserStyle, next - 1);
+            InterlockedExchange(&g_laserOn, next != 0);
             break;
+        }
         // ⭐ run 217: the weapon rows. GunAlignFor creates the slot on first adjustment, seeded from the
         // global anchor - so tuning always starts from what you are already looking at, never a jump.
         // With no weapon latched there is nothing to key on and the press does nothing, which the row
@@ -15802,6 +15818,20 @@ HRESULT StereoPairBody(IDirect3DDevice9* dev, DrawFn&& draw) {
     }
     ++g_drawsDuped;
     if (haveParallax) ++g_drawsDupedOffset;
+    // Preserve the main projection from the completed stereo world draw. Later
+    // post-processing can overwrite the shader constants before the overlay.
+    if (SUCCEEDED(hr) && g_haveLock && !Rd(g_inForeground) && Rd(g_laserOn)) {
+        const unsigned present = static_cast<unsigned>(Rd(g_sceneModeFrame)) + 1u;
+        if (g_laserProjection.device != dev || g_laserProjection.presentFrame != present) {
+            for (int i = 0; i < nSlots; ++i) {
+                const auto& camera = g_camMats[slots[i]];
+                if (camera.reg == g_lockedReg) {
+                    g_laserProjection = {dev, present, camera};
+                    break;
+                }
+            }
+        }
+    }
     return hr;
 }
 
@@ -19707,7 +19737,7 @@ int g_fgPrimeWindow = 16;             // ini [Render] FgPrimeWindowDraws
 volatile LONG g_fgWindowRejects = 0;  // matches refused BY this rule - see the per-second report
 
 inline bool FgMatchWindow() {
-    if (!Rd(g_rtIsScene) || g_boundShaderLayout.shadow) return false;
+    if (!vrscene::ForegroundColorDraw(Rd(g_rtIsScene)!=0,g_boundShaderLayout.shadow)) return false;
     if (Rd(g_inForeground)) {
         const LONG n = Rd(g_fgDrawCount);
         // The measured foreground pass is six to seven draws.  A larger run is
@@ -21821,7 +21851,10 @@ HRESULT STDMETHODCALLTYPE Hook_DrawIndexedPrim(IDirect3DDevice9* dev, D3DPRIMITI
     bool shortTmdAdmitted=false;
     if (InterlockedCompareExchange(&g_inForeground, 0, 0)) {
         const LONG k = InterlockedIncrement(&g_fgDrawCount);
-        FgLearnSignature(numVertices);
+        // A late depth clear can precede shadow and offscreen work. Those
+        // draws can fill the capped census before the first-person model arrives.
+        if (vrscene::ForegroundColorDraw(Rd(g_rtIsScene)!=0,g_boundShaderLayout.shadow))
+            FgLearnSignature(numVertices);
         if(Rd(g_cinematicSceneProbe) && k<=kFgSanePass)
             InterlockedIncrement(&g_cineProbeFgSeen);
         // Confirm the depth-clear boundary only after a known first-person
@@ -30860,6 +30893,7 @@ static void DrawStateReadout(IDirect3DDevice9* dev) {
 // same space as the world it is drawn over without touching the game pipeline at all.
 volatile LONG g_laserOn = 0;          // ini [Render] LaserSight - OFF by default
 volatile LONG g_laserLenUU = 4000;    // ini [Render] LaserLengthUU
+volatile LONG g_laserStyle = lasersight::Beam;  // ini [Render] LaserSightStyle
 
 // world (translated-world) -> clip, honouring the register convention the scan locked.
 static void WorldToClip(const float* m, int conv, const float pt[3], float out[4]) {
@@ -30897,10 +30931,11 @@ void DrawLaserSight(IDirect3DDevice9* dev) {
     if (!InterlockedCompareExchange(&g_gunVerts, 0, 0)) return;    // no weapon in hand
     if (!InterlockedCompareExchange(&g_dupDraws, 0, 0)) return;    // stereo off: nowhere to place it
 
-    // A camera matrix, or there is no way to put a world point on the screen.
-    int slot = -1;
-    for (int i = 0; i < g_camMatUsed; ++i) if (g_camMats[i].valid) { slot = i; break; }
-    if (slot < 0) return;
+    if (g_scenePresentMode != vrscene::Mode::GameplayStereo ||
+        g_laserProjection.device != dev ||
+        g_laserProjection.presentFrame != static_cast<unsigned>(Rd(g_sceneModeFrame)))
+        return;
+    const auto& camera = g_laserProjection.camera;
     D3DVIEWPORT9 vp{};
     if (FAILED(dev->GetViewport(&vp)) || vp.Width < 4) return;
 
@@ -30941,10 +30976,11 @@ void DrawLaserSight(IDirect3DDevice9* dev) {
     dev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
 
     const float halfW = (float)(vp.Width / 2);
+    const auto style = lasersight::ReadStyle(InterlockedCompareExchange(&g_laserStyle, 0, 0));
     for (int eye = 0; eye < 2; ++eye) {
         float m[16];
-        memcpy(m, g_camMats[slot].m, sizeof(m));
-        const int conv = g_camMats[slot].conv;
+        memcpy(m, camera.m, sizeof(m));
+        const int conv = camera.conv;
         // Exactly what StereoPairBody does, in the same order - the right eye is offset in WORLD space
         // before clip space is rescaled, or the offset lands in the wrong frame.
         if (eye) ApplyOffset(reinterpret_cast<Reg4*>(m), conv, g_eyeDeltaUU);
@@ -30953,12 +30989,27 @@ void DrawLaserSight(IDirect3DDevice9* dev) {
         float ca[4], cb[4];
         WorldToClip(m, conv, A, ca);
         WorldToClip(m, conv, B, cb);
-        if (ca[3] <= 0.001f || cb[3] <= 0.001f) continue;   // behind the eye: skip rather than fold
+        if (!(cb[3] > 0.001f)) continue;
 
-        const float sx0 = (ca[0]/ca[3] * 0.5f + 0.5f) * (float)vp.Width  + (float)vp.X;
-        const float sy0 = (0.5f - ca[1]/ca[3] * 0.5f) * (float)vp.Height + (float)vp.Y;
         const float sx1 = (cb[0]/cb[3] * 0.5f + 0.5f) * (float)vp.Width  + (float)vp.X;
         const float sy1 = (0.5f - cb[1]/cb[3] * 0.5f) * (float)vp.Height + (float)vp.Y;
+        const DWORD col = 0xFFFF2020;
+        if (style == lasersight::Dot) {
+            const float radius = std::max(1.5f, halfW * .0015f + .5f);
+            const float eyeLeft = (float)vp.X + eye * halfW;
+            if (!lasersight::DotFits(sx1, sy1, radius, eyeLeft, (float)vp.Y,
+                                     eyeLeft + halfW, (float)vp.Y + vp.Height)) continue;
+            constexpr float corners[][2] = {{1,0},{.7071f,.7071f},{0,1},{-.7071f,.7071f},
+                {-1,0},{-.7071f,-.7071f},{0,-1},{.7071f,-.7071f},{1,0}};
+            LaserVtx dot[10] = {{sx1, sy1, 0, 1, col}};
+            for (int i = 0; i < 9; ++i)
+                dot[i + 1] = {sx1 + corners[i][0] * radius, sy1 + corners[i][1] * radius, 0, 1, col};
+            g_origDrawPrimUP(dev, D3DPT_TRIANGLEFAN, 8, dot, sizeof(LaserVtx));
+            continue;
+        }
+        if (!(ca[3] > 0.001f)) continue;
+        const float sx0 = (ca[0]/ca[3] * 0.5f + 0.5f) * (float)vp.Width  + (float)vp.X;
+        const float sy0 = (0.5f - ca[1]/ca[3] * 0.5f) * (float)vp.Height + (float)vp.Y;
 
         // A screen-space quad along the segment. Width scaled off the eye half so it looks the same
         // at any resolution.
@@ -30966,10 +31017,9 @@ void DrawLaserSight(IDirect3DDevice9* dev) {
         const float L = sqrtf(dx*dx + dy*dy);
         if (L < 0.5f) continue;
         dx /= L; dy /= L;
-        const float w = halfW * 0.0015f + 0.5f;      // about 2 px at 1280 per eye
+        const float w = lasersight::BeamHalfWidth(halfW, style);
         const float px = -dy * w, py = dx * w;
 
-        const DWORD col = 0xFFFF2020;                 // red, opaque
         LaserVtx v[4] = {
             { sx0 + px, sy0 + py, 0.0f, 1.0f, col },
             { sx1 + px, sy1 + py, 0.0f, 1.0f, col },
@@ -38069,6 +38119,7 @@ HRESULT STDMETHODCALLTYPE Hook_ResetDevice(IDirect3DDevice9* dev, D3DPRESENT_PAR
     InterlockedIncrement(&g_diagResetCount);
     if(pp){InterlockedExchange(&g_diagResetRequestW,LONG(pp->BackBufferWidth));InterlockedExchange(&g_diagResetRequestH,LONG(pp->BackBufferHeight));}
     if (pp && dev) GuardResetSize(pp);
+    g_laserProjection = {};
     ReleaseWristResources();
     g_cinemaWasActive=false;g_cinemaStereoToken=~0u;memset(g_cinemaNativeValid,0,sizeof g_cinemaNativeValid);
     ReleaseCutsceneMonoResources(); // DEFAULT-pool compose surface; rebuilt lazily
@@ -38079,6 +38130,7 @@ HRESULT STDMETHODCALLTYPE Hook_ResetDeviceEx(IDirect3DDevice9Ex* dev, D3DPRESENT
     InterlockedIncrement(&g_diagResetCount);
     if(pp){InterlockedExchange(&g_diagResetRequestW,LONG(pp->BackBufferWidth));InterlockedExchange(&g_diagResetRequestH,LONG(pp->BackBufferHeight));}
     if (pp && dev) GuardResetSize(pp);
+    g_laserProjection = {};
     ReleaseWristResources();
     g_cinemaWasActive=false;g_cinemaStereoToken=~0u;memset(g_cinemaNativeValid,0,sizeof g_cinemaNativeValid);
     ReleaseCutsceneMonoResources(); // DEFAULT-pool compose surface; rebuilt lazily
@@ -39624,8 +39676,10 @@ void LoadIniSettings() {
     if (llen < 100)    llen = 100;
     if (llen > 100000) llen = 100000;
     InterlockedExchange(&g_laserLenUU, llen);
-    Log("ini: LaserSight=%ld LaserLengthUU=%ld (%s)",
-        InterlockedCompareExchange(&g_laserOn, 0, 0), llen,
+    const LONG laserStyle = lasersight::ReadStyle(GetPrivateProfileIntA("Render", "LaserSightStyle", 0, path));
+    InterlockedExchange(&g_laserStyle, laserStyle);
+    Log("ini: LaserSight=%ld LaserLengthUU=%ld LaserSightStyle=%ld (%s)",
+        InterlockedCompareExchange(&g_laserOn, 0, 0), llen, laserStyle,
         InterlockedCompareExchange(&g_laserOn, 0, 0)
             ? "a line along the BULLET's real path, from the gun's rotation point - align the barrel"
               " to it on the WEAPON ALIGN page"

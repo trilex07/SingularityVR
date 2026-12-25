@@ -44,6 +44,10 @@ inline Mode RecoveryFrameMode(Mode completed, bool recovering, unsigned splitDra
 }
 
 // A stable list from the last cinematic frame can survive the transition into gameplay.
+inline bool ForegroundColorDraw(bool sceneTarget, bool shadowShader) {
+    return sceneTarget && !shadowShader;
+}
+
 inline bool GameplayMeshCensus(Mode recorded, Mode current) {
     return recorded == Mode::GameplayStereo && current == Mode::GameplayStereo;
 }
