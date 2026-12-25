@@ -207,6 +207,7 @@ static void BuildTmdAssemblyC(float C[4][4]);
 #define XR_USE_GRAPHICS_API_D3D11
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
+#include "xr_start_retry.h"
 
 #include "MinHook.h"
 // VFX host AFTER windows.h/NOMINMAX: vfx_host.h pulls <windows.h> itself, and
@@ -5033,7 +5034,22 @@ static void UpdateAdaptiveTriggers() {
     if (g_psvr2ClientStarted) g_psvr2Client.Submit(command);
 }
 
+static xr_start::Retry g_xrStart;
+static xr_start::Selection g_xrRuntimeSelection;
+// Only "no instance" and "no headset" are tried again. The rest of InitXR runs at most once.
+static bool XrStartFailed(bool instanceCreated, bool systemChoice, XrResult result) {
+    if (g_xrInstance != XR_NULL_HANDLE) { xrDestroyInstance(g_xrInstance); g_xrInstance = XR_NULL_HANDLE; }
+    g_xrSystem = XR_NULL_SYSTEM_ID;
+    g_xrStart.Failed(instanceCreated, systemChoice, GetTickCount64());
+    const unsigned n = g_xrStart.Attempts();
+    if (n <= 5 || n % 10 == 0 || !g_xrStart.Pending())
+        Log("XR start attempt %u: %s (%d). %s", n, instanceCreated ? "runtime found, no headset yet" : "no OpenXR instance",
+            (int)result, g_xrStart.Pending() ? "Trying again" : "Giving up, restart the game with the headset connected");
+    return false;
+}
 bool InitXR() {
+    const std::wstring runtimeManifest = g_xrRuntimeSelection.Apply(g_xrStart, g_xrStart.Attempts() ? xr_start::OtherRuntimes() : std::vector<xr_start::Runtime>{});
+    if (!runtimeManifest.empty()) Log("XR start: trying another registered runtime: %ls", runtimeManifest.c_str());
     const char* exts[] = { XR_KHR_D3D11_ENABLE_EXTENSION_NAME };
     // VirtualDesktopXR is OpenXR 1.0 only and rejects a 1.1 instance with -4.
     XrVersion versions[] = { XR_MAKE_VERSION(1,0,34), XR_CURRENT_API_VERSION };
@@ -5047,19 +5063,22 @@ bool InitXR() {
         r = xrCreateInstance(&ici, &g_xrInstance);
         if (XR_SUCCEEDED(r)) break;
     }
-    if (XR_FAILED(r)) { Log("no OpenXR instance (headset not connected?) - detour still usable via F2"); return false; }
+    if (XR_FAILED(r)) return XrStartFailed(false, runtimeManifest.empty(), r);
 
     XrInstanceProperties instanceProps{ XR_TYPE_INSTANCE_PROPERTIES };
     if (XR_SUCCEEDED(xrGetInstanceProperties(g_xrInstance, &instanceProps))) {
         g_psvr2RuntimeCompatible = strstr(instanceProps.runtimeName, "SteamVR") != nullptr;
-        Log("OpenXR runtime: %s; adaptive PSVR2 triggers %s", instanceProps.runtimeName,
+        if (g_xrStart.Attempts() < 2) Log("OpenXR runtime: %s; adaptive PSVR2 triggers %s", instanceProps.runtimeName,
             g_psvr2RuntimeCompatible ? "eligible (SteamVR)" : "inert (not SteamVR)");
     }
-    if (g_psvr2RuntimeCompatible) StartPsvr2TriggerClient();
 
     XrSystemGetInfo sgi{ XR_TYPE_SYSTEM_GET_INFO };
     sgi.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
-    if (XR_FAILED(xrGetSystem(g_xrInstance, &sgi, &g_xrSystem))) { Log("no HMD"); return false; }
+    r = xrGetSystem(g_xrInstance, &sgi, &g_xrSystem);
+    if (XR_FAILED(r)) return XrStartFailed(true, runtimeManifest.empty(), r);
+    g_xrStart.Finish();
+    if (g_xrStart.Attempts()) Log("XR start: headset found after %u attempts", g_xrStart.Attempts());
+    if (g_psvr2RuntimeCompatible) StartPsvr2TriggerClient();
 
     // Ask the runtime what resolution it actually wants per eye.
     //
@@ -34698,8 +34717,10 @@ HRESULT STDMETHODCALLTYPE Hook_Present(IDirect3DDevice9* s, const RECT* a, const
     // captures represent the actual submitted eye image, including PS prompt icons.
     if (InterlockedExchange(&g_captureRequested, 0)) SaveBackbufferCapture(s);
     if (InterlockedExchange(&g_initTried, 1) == 0) {
-        InstallViewHook(); InstallProcessEventHook(); InitXR();
+        InstallViewHook(); InstallProcessEventHook();
     }
+    // The headset may appear later: SteamVR or Link still starting, or the headset asleep.
+    if (g_xrStart.Due(GetTickCount64())) InitXR();
 
     // ---- StartInVr, applied once and only with a session to render into (run 159) ----
     //
@@ -34709,7 +34730,7 @@ HRESULT STDMETHODCALLTYPE Hook_Present(IDirect3DDevice9* s, const RECT* a, const
     // looks broken, on a machine where nothing can fix it - so a missing headset simply leaves the
     // game flat and says so once.
     //
-    // InitXR is retried from here until it takes, so this is checked each frame until it fires
+    // InitXR is retried above until it takes, so this is checked each frame until it fires
     // rather than once beside it.
     {
         static bool done = false;
@@ -34723,9 +34744,10 @@ HRESULT STDMETHODCALLTYPE Hook_Present(IDirect3DDevice9* s, const RECT* a, const
                     g_xrSession != XR_NULL_HANDLE ? "" : " (desktop HMD diagnostic; no XR submit)");
             } else {
                 static int waited = 0;
-                if (++waited == 600) {          // ~5 s of frames with no session
+                if (waited < 600) ++waited;     // ~5 s of frames with no session
+                if (waited == 600 && !g_xrStart.Pending()) {
                     done = true;
-                    Log("StartInVr=1 but there is no OpenXR session after 600 frames - staying"
+                    Log("StartInVr=1 but there is no OpenXR session - staying"
                         " flat. Connect the headset and press BACKSPACE.");
                 }
             }
