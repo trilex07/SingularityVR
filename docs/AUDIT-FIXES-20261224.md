@@ -18,11 +18,11 @@ The rules in the project guide still apply: one behavioural change per build, de
 
 | ID | Priority | Status | Problem |
 |---|---|---|---|
-| SV-01 | P1 | READY | Frame generation stayed off after STOPPING then READY |
-| SV-02 | P1 | ELSEWHERE | A failed right-eye swapchain leaves a half-created state |
+| SV-01 | P1 | DONE | Frame generation stayed off after STOPPING then READY |
+| SV-02 | P1 | DONE | A failed right-eye swapchain leaves a half-created state |
 | SV-03 | P1 | OPEN | PumpXR handles only READY and STOPPING |
 | SV-04 | P2 | ELSEWHERE | Invalid controller profile khr/generic_controller |
-| SV-05 | P2 | ELSEWHERE | The menu trace logs every alternating draw from the render thread |
+| SV-05 | P2 | DONE | The menu trace logs every alternating draw from the render thread |
 | SV-06 | P2 | OPEN | Infinite wait on the game thread, and release after a failed wait |
 | SV-07 | P2 | OPEN | Busy spin on the GPU fence for up to 100 ms |
 | SV-08 | P2 | OPEN | No frame-generation pause during fast head rotation |
@@ -34,7 +34,7 @@ P1: the player loses VR or a feature until a restart. P2: stutter, possible cras
 
 ### SV-01: Frame generation stayed off after STOPPING then READY
 
-P1, READY
+P1, DONE in 78326ae7. MSVC x86, pinned TXRFG: the restart case fails on the old header and passes on this one.
 
 ```text
 spikes/view_matrix/txfg_xr_runtime.h:299  void Close() noexcept {
@@ -46,7 +46,7 @@ spikes/view_matrix/txfg_xr_runtime.h:299  void Close() noexcept {
 
 ### SV-02: A failed right-eye swapchain leaves a half-created state
 
-P1, ELSEWHERE
+P1, DONE in 7968d8bf. Ported from be2f06fb. Its fixture passes on this base.
 
 ```text
 spikes/view_matrix/d3d9.cpp:5716  bool EnsureSwapchain(UINT w, UINT h) {
@@ -80,7 +80,7 @@ spikes/view_matrix/d3d9.cpp:11084  { "/interaction_profiles/khr/generic_controll
 
 ### SV-05: The menu trace logs every alternating draw from the render thread
 
-P2, ELSEWHERE
+P2, DONE in c0d92afb. Header ported, x86 build only. No menu session was run.
 
 ```text
 spikes/view_matrix/menu_mono_trace.h:14  static int seenBack = -1;
