@@ -1,3 +1,18 @@
+## 2026-12-25 left-handed mode completed (L1_PASS)
+
+Input/LeftHanded (next start) and Input/SwapSticks (live) default to 0 and have VR Settings rows. One table,
+xr_binding_profiles.h, binds every control in both hand layouts on Touch and Index. The TMD buttons were blocked and
+health shared its button with pause in the old left-handed mode; both are fixed. Behaviour, limits, the simulator run and
+the headset checklist: docs/handoffs/left-handed-20261225.md.
+
+Checks on c4824711: x86 build; test-dual-weapon-tmd -SkipOled; shot-haptics, menu-holster-polish, frontend-menu-comfort,
+context-cursor and combined-session-profile fixtures; settings panel 9/9; compiled impulse and locker ABI checks on the
+new DLL. The gun-scale program passed when started directly; its script could not start the program from the current
+folder in this shell, on a051ee1e too. test-menu-polish.ps1 fails on the 72 percent menu scale and on the HUD gate text,
+identically on a051ee1e.
+On the GPU: OLED grading, wrist trace and wrist occlusion D3D9 fixtures pass. They test right-handed drawing only.
+No simulator, game or headset run. L2, L3 and L4 not run. No Steam Frame hardware result.
+
 ## 2026-12-24 TXRFG after an OpenXR session restart (L1_PASS)
 
 STOPPING cleared the TXRFG binding and EnsureSwapchain does not reconfigure an unchanged size, so frame
