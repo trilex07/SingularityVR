@@ -1,5 +1,6 @@
 ﻿#include "two_hand_grip.h"
 #include "handedness.h"
+#include "mirrored_glove.h"
 #include "xr_binding_profiles.h"
 #include "tmd_gravity_grip.h"
 #include "tmd_visual_audit.h"
@@ -18534,14 +18535,16 @@ static bool SeekerSupportActive(){
     }
     return active;
 }
-static bool AuthoredLeftSupport(long gun) {
-    if(g_leftHanded)return false; // native pair owns anatomical right gun/left support
+static bool AuthoredSupportPair(long gun) {
     return dualtmd::UseWeaponAuthoredPair(
         SupportGripFor(gun).mode==SupportGripMode::AuthoredPair ||
         (gun==11387 && g_valkyrieAuthoredGrip) ||
         (gun==8297 && g_volkAuthoredGrip) || (gun==11389 && g_kasimovAuthoredGrip),
         DualWeaponTmdContext(),(int)Rd(g_handsStatus),gun);
 }
+// The native pair is a right hand on the gun and a left one in support. Left-handed
+// play consumes it only through its mirror image, see MirrorLeftHandedGloves.
+static bool AuthoredLeftSupport(long gun) {return !g_leftHanded && AuthoredSupportPair(gun);}
 static void BuildTmdAssemblyC(float C[4][4]) {
     BuildLiveControllerC(C,false);
     if(!Rd(g_twoHandActive) || !TmdSupportAssemblyEnabled())return;
@@ -18678,6 +18681,64 @@ static bool g_gloveWristValid[2] = { false, false };
 
 static bool PaletteMat(const float gpu[3][4], armbind::Mat& out) {
     return armbind::FromGpu(gpu, out);
+}
+
+// Left-handed play: pose each glove from its partner hand, mirrored about the gun, the
+// gauntlet or the controller. Anything that is not proven here keeps the glove it had.
+static void MirrorLeftHandedGloves(float changed[135][4],const float saved[135][4],const unsigned* map,int slots,
+                                   const float local[4][4],const float base[4][4],const float livePrimary[4][4],
+                                   const float liveOff[4][4],const float supportTarget[4][4],bool tmdGloves,
+                                   bool freeGloves,bool weapon,bool support,bool carrying,const bool valid[2]) {
+    if((!tmdGloves&&!freeGloves)||NativeAnimatedHandsNow()||
+       g_sceneMode.Current()!=vrscene::Mode::GameplayStereo)return;
+    const auto& bind=armnatural::TmdBind();
+    if(!bind.ready)return;
+    using namespace mirroredglove;
+    float gun[4][4];BuildGunC(gun);
+    const long verts=Rd(g_gunVerts);
+    Plane grip;
+    const bool haveGrip=weapon&&GripPlane(bind.bind,map,slots,saved,local,gun,dualhandreference::Right((uint32_t)verts),grip);
+    const int aim=AimHand(),off=OffHand();
+    int done=0;
+    // A partner wrist at the tracked hand, for a hand that holds nothing.
+    const auto openHand=[&](int partner,const float controller[4][4],bool aimRole,float target[4][4],Plane& plane){
+        const int slot=Slot(map,slots,handedness::Wrist(partner));
+        if(slot<0)return false;
+        armik::V h{float(Rd(aimRole?g_handOffX:g_offHandOffX))/kHandFixed,
+            float(Rd(aimRole?g_handOffY:g_offHandOffY))/kHandFixed,
+            float(g_gunSignPosZ*Rd(aimRole?g_handOffZ:g_offHandOffZ))/kHandFixed};
+        if(g_gunHeadOffset){h.x+=g_hmdOffset[0];h.y+=g_hmdOffset[1];h.z+=g_hmdOffset[2];}
+        const auto& wrist=bind.bind[handedness::Wrist(partner)];
+        const auto skin=reinterpret_cast<const float(*)[4]>(saved+slot*3);
+        return handanchor::TargetWrist(target,wrist,skin,local,controller,h)&&FreePlane(wrist,skin,local,target,plane);
+    };
+    if(valid[aim]&&g_hipKnifeState.held!=aim){
+        float target[4][4];Plane plane;bool ready=haveGrip;
+        if(ready){memcpy(target,gun,sizeof(target));plane=grip;}
+        else ready=openHand(off,livePrimary,true,target,plane);
+        if(ready&&Apply(aim,map,slots,saved,changed,local,base,target,plane))done|=1;
+    }
+    // The noTMD glove of a carried magazine has its own finger pose and wrist target.
+    if(valid[off]&&g_hipKnifeState.held!=off&&(tmdGloves||!carrying)){
+        float target[4][4];Plane plane;bool ready=false;
+        if(support&&!carrying){ // the native support hand, on the other side of the gun
+            ready=haveGrip&&!SeekerSupportActive()&&verts!=11389;
+            if(ready){memcpy(target,AuthoredSupportPair(verts)?gun:supportTarget,sizeof(target));plane=grip;}
+        }else if(tmdGloves){ // the hardware rides liveOff, see hardwareDelta
+            const int slot=Slot(map,slots,handedness::Wrist(aim));
+            memcpy(target,liveOff,sizeof(target));
+            ready=slot>=0&&WornPlane(bind.bind[handedness::Wrist(aim)],
+                reinterpret_cast<const float(*)[4]>(saved+slot*3),local,target,plane);
+        }else ready=openHand(aim,liveOff,false,target,plane);
+        if(ready&&Apply(off,map,slots,saved,changed,local,base,target,plane))done|=2;
+    }
+    static unsigned seen=0;
+    const unsigned bit=1u<<(done+(support?4:0)+(tmdGloves?8:0)+(haveGrip?16:0));
+    if(!(seen&bit)){
+        seen|=bit;
+        Log("left-handed gloves: mirrored weapon=%d off=%d tmd=%d gripPlane=%d support=%d gun=%ld",
+            done&1,done>>1,tmdGloves?1:0,haveGrip?1:0,support?1:0,verts);
+    }
 }
 
 static void UpdateGloveWristCenters(float changed[135][4], const unsigned* map, int slots) {
@@ -18947,6 +19008,8 @@ static int PrepareIndependentLeft(IDirect3DDevice9* dev, UINT verts, UINT first,
     CaptureDualActionPose(tmdGloves,layout.shadow,sectionMap,slots,saved,local);
     BuildLiveControllerC(primary, true);
     BuildLiveControllerC(off, false);
+    float livePrimary[4][4],liveOff[4][4]; // before any wrist pivot replaces them
+    memcpy(livePrimary,primary,sizeof(primary));memcpy(liveOff,off,sizeof(off));
     float weaponC[4][4]{};
     float offWeapon[4][4]{};
     float aimTarget[4][4]{};
@@ -19298,6 +19361,10 @@ static int PrepareIndependentLeft(IDirect3DDevice9* dev, UINT verts, UINT first,
         if(!independentBothHands && g_thisDrawMoved==2 && !Rd(g_twoHandActive) && physicalSide != OffHand()) continue;
         skeletal::TransformBone(&changed[b*3],&saved[b*3],deltaSide == 0 ? delta : rightDelta);
     }
+    if(g_leftHanded)
+        MirrorLeftHandedGloves(changed,saved,sectionMap,slots,local,base,livePrimary,liveOff,leftTarget,
+            tmdGloves,correctedNoTmd&&(wristAnchor||supportGrip)&&weaponLive&&supportGunVerts!=0,weaponLive&&supportGunVerts!=0,
+            supportGrip,nativeCarry,handValid);
     // Hands-only mode keeps the glove section on the controller deltas above
     // and hides the long forearm draw. Elbow IK would rewrite those bones, so
     // it does not run in this mode even if ArmIKMode is left on.
@@ -19524,7 +19591,7 @@ static int PrepareIndependentLeft(IDirect3DDevice9* dev, UINT verts, UINT first,
             if(centurionCarry&&((gloves&&g_nativeGlovePoseThisDraw)||tmdGloves)&&wristSlot[OffHand()]>=0){
                 armbind::Mat desired;
                 if(centurionphysical::Grip(tmdGloves?armnatural::TmdBind().bind[handedness::Wrist(OffHand())]:g_nativeGloveRenderer.WristReference(OffHand()),
-                    reinterpret_cast<const float(*)[4]>(changed+wristSlot[OffHand()]*3),chain,tracking,desired)){
+                    reinterpret_cast<const float(*)[4]>(changed+wristSlot[OffHand()]*3),chain,tracking,desired,OffHand()==1)){
                     const auto point=centurionvisual::Point({},desired);
                     g_centurionGripStaged={{physicalVisual.clip.pawn,physicalVisual.clip.weapon,physicalVisual.transaction,physicalNow,point,true},desired};
                 }

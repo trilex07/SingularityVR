@@ -210,7 +210,7 @@ static void UpdateNextReload(bool context,bool grip,bool supportLatched,bool cir
         f.insertionValid=carriedWrist.Resolve(kind,in.pawn,in.weapon,g_nextReloadState.transaction.since,now,
             handPose,(std::uint64_t)InterlockedCompareExchange64(&g_handPoseSampleMs[OffHand()],0,0),
             in.tracked,g_reloadCarryTrackedContinuity,wristTracking)&&
-            weaponcarry::Matrix(kind,wristTracking,magazine);
+            weaponcarry::Matrix(kind,wristTracking,magazine,OffHand()==1);
         if(f.insertionValid)f.insertionPoint=weaponreload::Transform({},magazine);
     }
     static unsigned insertionReceipts=0;
@@ -294,7 +294,7 @@ static void UpdateNextReload(bool context,bool grip,bool supportLatched,bool cir
                 g_handTracked[OffHand()]&&g_handPositionValid[OffHand()]&&g_handPoseValid[OffHand()],
                 g_reloadCarryTrackedContinuity,currentWrist);
             const bool placed=g_reloadPalmGrip&&g_nextNativeMagazine ?
-                physicalWrist&&weaponcarry::Matrix(kind,currentWrist,next.drop) :
+                physicalWrist&&weaponcarry::Matrix(kind,currentWrist,next.drop,OffHand()==1) :
                 weaponreload::HandMatrix(witness.clipTracking,in.gun,next.hand,g_nextClipRenderer[index].SourceCentre(),next.drop);
             if(placed)next.dropMs=now;
         }
@@ -539,7 +539,7 @@ static int PrepareNextReload(IDirect3DDevice9* dev,INT base,UINT min,UINT vertic
             const bool stableWrist=palm&&frameWrist.Select((std::uint32_t)Rd(g_armPaletteFrameToken),
                 kind,visual.pawn,visual.weapon,visual.since,currentWrist,currentTracking,
                 stableTracking,&reused);
-            const bool placed=palm ? stableWrist&&weaponcarry::Matrix(kind,stableTracking,carried) :
+            const bool placed=palm ? stableWrist&&weaponcarry::Matrix(kind,stableTracking,carried,OffHand()==1) :
                 weaponreload::HandMatrix(clipTracking,visual.aim,pose,g_nextClipRenderer[index].SourceCentre(),carried,
                     visual.phase==weaponreload::Phase::Carrying?hipknife::V{0,0,-.06f}:hipknife::V{});
             if(continued){
