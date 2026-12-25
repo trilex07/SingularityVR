@@ -9,6 +9,9 @@ inline int Aim(bool left){return left?0:1;}
 inline int Off(bool left){return 1-Aim(left);}
 inline bool WheelButton(bool left,bool physicalL3,bool physicalR3){return left?physicalL3:physicalR3;}
 inline bool WheelVeto(bool left,bool physicalL3,bool physicalR3){return left?physicalR3:physicalL3;}
+// The wheel sits on the weapon-hand stick. For a left-handed player that is the
+// walking stick, so walking pauses while the wheel is open.
+inline bool WheelOwnsMove(bool left,bool swapSticks,bool open){return open&&left&&!swapSticks;}
 inline unsigned Wrist(int side){return side==0?9u:51u;}
 inline const char* WristName(int side){return side==0?"l_arm_wrist":"r_arm_wrist";}
 // Body-relative lateral offset (+ = right) of something worn on the weapon side.

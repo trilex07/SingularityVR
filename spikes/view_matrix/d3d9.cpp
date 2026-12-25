@@ -13026,6 +13026,8 @@ void SyncXRInput(XrTime displayTime) {
         mx = 0.0f; my = 0.0f; lookX = 0.0f;
         g_padTurnAccum = 0; g_smoothTurnRem = 0.0f;
     }
+    if (handedness::WheelOwnsMove(g_leftHanded!=0, Rd(g_swapSticks)!=0, Rd(g_weaponWheelOpen)!=0))
+        mx = my = 0.0f;
     if (feedGame) {
         InterlockedExchange(&g_padBtns, diagMode == 4 ? (packedBtns & ~0xffffL) : packedBtns);
         InterlockedExchange(&g_padLStick, PackStick(toAxis(uiMenu?panelX:mx), toAxis(uiMenu?panelY:my)));
