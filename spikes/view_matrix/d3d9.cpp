@@ -7266,13 +7266,19 @@ volatile LONG g_captureRequested=0;
 // Fix-G/perf off-switch: the spike reporter below costs nothing when idle, but the user
 // asked it off until the menu/hand round lands. Default 0.
 volatile LONG g_frameSpikeReport=0;
-void UpdateVrUiPointer(float rightTrigger,bool available);
+void UpdateVrUiPointer(float weaponTrigger,bool available);
 bool VrPanelHitNormalized(LONG u, LONG v, int* rowIndex);
 void CaptureVrMenuTarget(IDirect3DDevice9* dev);
 void DrawVrMenuPointer(IDirect3DDevice9* dev);
 void ReleaseVrMenuResources(bool menuFocusTransition=false);
 void ReleaseFpCasterCache();
 static void HolsterHipWorld(float H[3], bool includeHmdOffset = false);
+// The knife hangs on the off-hand hip: left normally, right in left-handed mode.
+static hipknife::Config WornKnifeConfig() {
+    auto worn = g_hipKnifeConfig;
+    worn.left = handedness::Lateral(g_leftHanded!=0, worn.left);
+    return worn;
+}
 static void GunPivotWorld(float H[3]);
 static bool GunAimDir(float d[3]);
 void DrawWeaponWheel(IDirect3DDevice9* dev);
@@ -8524,7 +8530,7 @@ int g_panelOptParent = 0;
 const int kMinimalRoot[] = { PR_GOTO_CTRL, PR_NOTESIZE, PR_POLISH, PR_UINARRATOR,
     PR_RELOAD_HINTS, PR_GOTO_NIS, PR_GOTO_OPT, PR_GOTO_TUTORIAL, PR_CLOSE };
 const int kMinimalControls[] = { PR_TURNMODE, PR_SNAPANGLE, PR_TURNSPEED, PR_MOVEDIR,
-    PR_LEFTHAND, PR_RECENTERCHORD, PR_BACK };
+    PR_SWAPSTICKS, PR_LEFTHAND, PR_RECENTERCHORD, PR_BACK };
 inline int PanelCountForPage(int page) {
     if (g_vrSettingsMinimal && page == 0) return (int)_countof(kMinimalRoot);
     if (g_vrSettingsMinimal && page == 1) return (int)_countof(kMinimalControls);
@@ -8547,11 +8553,11 @@ inline const char* PanelPageTitle(int page) {
     return kPageName[page];
 }
 inline const char* PanelPageFooter(int page) {
-    if (g_vrSettingsMinimal) return "LASER + R2 SELECT   O BACK";
-    if (page == 10) return "LEFT STICK MOVE   R2 SELECT";
+    if (g_vrSettingsMinimal) return g_leftHanded ? "LASER + L2 SELECT   TRIANGLE BACK" : "LASER + R2 SELECT   O BACK";
+    if (page == 10) return g_leftHanded ? "LEFT STICK MOVE   L2 SELECT" : "LEFT STICK MOVE   R2 SELECT";
     if (page == 11) return VrTutorialLanguage() == vrtutorial::Language::Polish
-        ? "LEWA GALKA R2 WYBIERZ O WSTECZ"
-        : "LEFT STICK MOVE R2 SELECT O BACK";
+        ? (g_leftHanded ? "LEWA GALKA L2 WYBIERZ TROJKAT WSTECZ" : "LEWA GALKA R2 WYBIERZ O WSTECZ")
+        : (g_leftHanded ? "LEFT STICK MOVE L2 SELECT TRIANGLE BACK" : "LEFT STICK MOVE R2 SELECT O BACK");
     return "LEFT STICK   HOLD Y TO CLOSE";
 }
 inline int PanelRowCount() { return PanelCountForPage(g_panelPage); }
@@ -9186,7 +9192,7 @@ void PanelRowText(int row, char* out, size_t cap) {
         case PR_TMD_HELP_IMPULSE:
             _snprintf_s(out, cap, _TRUNCATE, "%s",g_leftHanded?"R2: IMPULSE (RIGHT TRIGGER)":"L2: IMPULSE (LEFT TRIGGER)"); break;
         case PR_TMD_HELP_AGE:
-            _snprintf_s(out, cap, _TRUNCATE, "LEFT SQUARE: AGE / RENOVATE"); break;
+            _snprintf_s(out, cap, _TRUNCATE, "%s",g_leftHanded?"RIGHT CROSS: AGE / RENOVATE":"LEFT SQUARE: AGE / RENOVATE"); break;
         case PR_TMD_HELP_RULES:
             _snprintf_s(out, cap, _TRUNCATE, g_tmdGravityGrip?"L1: GRAVITY (FREE LEFT GRIP)":"POWERS / ENERGY: GAME RULES"); break;
         case PR_GOTO_TMD: _snprintf_s(out, cap, _TRUNCATE, "TMD ALIGN..."); break;
@@ -9462,7 +9468,8 @@ void PanelRowText(int row, char* out, size_t cap) {
         case PR_RECORDING:
             _snprintf_s(out, cap, _TRUNCATE, "RECORD SESSION %s%s",
                         g_vrRecorder.Active() ? "ON" : "OFF",
-                        g_vrRecorder.Active() ? "  (R2 STOP)" : "  (R2 START)");
+                        g_vrRecorder.Active() ? (g_leftHanded ? "  (L2 STOP)" : "  (R2 STOP)")
+                                              : (g_leftHanded ? "  (L2 START)" : "  (R2 START)"));
             break;
         case PR_GOTO_DISPLAY: _snprintf_s(out, cap, _TRUNCATE, "DISPLAY            >"); break;
         case PR_GOTO_ADV:     _snprintf_s(out, cap, _TRUNCATE, "ADVANCED           >"); break;
@@ -11772,7 +11779,8 @@ void SyncXRInput(XrTime displayTime) {
             *reinterpret_cast<const int*>(pawn+g_offHealth)>0;
         f.noWeapon=!WeaponPresentationInHands()||Rd(g_weaponHolstered);
         f.head={g_headPosXR[0],g_headPosXR[1],g_headPosXR[2]};
-        f.hip=hipknife::Hip(f.head,g_centreYaw,g_hipKnifeConfig);
+        f.weaponHand=AimHand();
+        f.hip=hipknife::Hip(f.head,g_centreYaw,WornKnifeConfig());
         f.nowMs=GetTickCount64();
         for(int h=0;h<2;++h){
             const auto& q=g_handAimOrientation[h];const auto& p=g_handLastPos[h];
@@ -12006,8 +12014,9 @@ void SyncXRInput(XrTime displayTime) {
         if(uuPerCm>0&&(g_holsterTrimFcm!=0||g_holsterTrimRcm!=0||g_holsterTrimUcm!=0)){
             const float tyr = g_baseYaw * (6.2831853f / 65536.0f);
             const float tcy = cosf(tyr), tsy = sinf(tyr);
-            holsterHip[0] += (g_holsterTrimFcm*tcy - g_holsterTrimRcm*tsy) * uuPerCm;
-            holsterHip[1] += (g_holsterTrimFcm*tsy + g_holsterTrimRcm*tcy) * uuPerCm;
+            const float trimRight = handedness::Lateral(g_leftHanded!=0, g_holsterTrimRcm);
+            holsterHip[0] += (g_holsterTrimFcm*tcy - trimRight*tsy) * uuPerCm;
+            holsterHip[1] += (g_holsterTrimFcm*tsy + trimRight*tcy) * uuPerCm;
             holsterHip[2] += g_holsterTrimUcm * uuPerCm;
         }
     }
@@ -12016,17 +12025,17 @@ void SyncXRInput(XrTime displayTime) {
     const float handZ = (float)(g_gunSignPosZ * Rd(g_handOffZ)) / kHandFixed;
     const auto& backHand=g_handLastPos[AimHand()];
     const auto backGate=seekerslot::BackGripGate(primaryGripRising,
-        feedGame&&!uiMenu&&!Rd(g_gamePaused)&&!Rd(g_inCinematic)&&AimHand()==1,
+        feedGame&&!uiMenu&&!Rd(g_gamePaused)&&!Rd(g_inCinematic),
         g_handPositionValid[AimHand()]&&g_handPoseValid[AimHand()],
         Rd(g_weaponHolstered)||Rd(g_twoHandActive)||g_nextOwnsGrip||g_centurionOwnsGrip||
             g_nextBlockFire||g_hipKnifeState.held>=0||Rd(g_weaponWheelOpen),
         Rd(g_seekerBackSlot)&&Rd(g_seekerBackAvailable),
-        {backHand.x,backHand.y,backHand.z},{g_centrePos[0],g_centrePos[1],g_centrePos[2]},g_centreYaw);
+        {backHand.x,backHand.y,backHand.z},{g_centrePos[0],g_centrePos[1],g_centrePos[2]},g_centreYaw,g_leftHanded!=0);
     const bool backGrip=backGate==seekerslot::GripGate::Accept;
     if(primaryGripRising&&Rd(g_seekerBackSlot)){
         static unsigned backReceipts=0;
         if(backReceipts++<48){
-            const auto zone=bodyequipment::Layout{}.At(bodyequipment::Slot::Heavy,
+            const auto zone=bodyequipment::Layout::For(g_leftHanded!=0).At(bodyequipment::Slot::Heavy,
                 {g_centrePos[0],g_centrePos[1],g_centrePos[2]},g_centreYaw);
             Log("Seeker back grip: gate=%s hand=%d tracked=%d availablePawn=%08X handPos=(%.3f %.3f %.3f) zone=(%.3f %.3f %.3f) distance=%.3f radius=%.3f busy[hip=%d support=%d next=%d centurion=%d fire=%d knife=%d wheel=%d]",
                 seekerslot::Name(backGate),AimHand(),g_handPositionValid[AimHand()]&&g_handPoseValid[AimHand()],
@@ -12579,10 +12588,9 @@ void SyncXRInput(XrTime displayTime) {
 
         // The panel is a mod-rendered screen, so it must use the same controller
         // ray as native GFx.  The old false/invalid call made this path stick-only.
-        const int panelFireHand = AimHand();
         const float panelRt = ReadPanelTrigger(g_actFire, pollOff);
         const float panelLt = ReadPanelTrigger(g_actAltFire, pollOff);
-        const bool panelPointerHeld = (panelFireHand == 1 ? panelRt : panelLt) > 0.5f || getBool(g_actUiSelect);
+        const bool panelPointerHeld = panelRt > 0.5f || getBool(g_actUiSelect);
         const bool panelPointerPressed = panelClick.Update(true, panelPointerHeld);
         UpdateVrUiPointer(panelPointerHeld ? 1.0f : 0.0f, true);
         InterlockedExchange(&g_vrUiDown, panelPointerHeld ? 1 : 0);
@@ -12922,9 +12930,10 @@ void SyncXRInput(XrTime displayTime) {
             g_handPositionValid[0]&&g_handPoseValid[0]&&g_handPositionValid[1]&&g_handPoseValid[1]&&
             g_xrSessionState==XR_SESSION_STATE_FOCUSED;
         if(g_centurionTap.Update(valid,false,GetTickCount64()))btns|=XI_X;
-        rt=g_centurionTrigger[fireHand].Update((g_centurionOwnsGrip&&fireHand==0)||
-            (g_centurionConfig.cylinderGestures&&centurionreload::Active(g_centurionState.phase)),rt);
-        lt=g_centurionTrigger[altHand].Update(g_centurionOwnsGrip&&altHand==0,lt);
+        // The spare is held by the off hand, so only its trigger is reserved.
+        rt=g_centurionTrigger[fireHand].Update(
+            g_centurionConfig.cylinderGestures&&centurionreload::Active(g_centurionState.phase),rt);
+        lt=g_centurionTrigger[altHand].Update(g_centurionOwnsGrip,lt);
     }
     if(NextReloadEnabled()){
         const bool valid=g_nextBlockFire&&feedGame&&!uiMenu&&!Rd(g_gamePaused)&&
@@ -12934,27 +12943,28 @@ void SyncXRInput(XrTime displayTime) {
             g_xrSessionState==XR_SESSION_STATE_FOCUSED;
         if(g_nextReloadTap.Update(valid,false,GetTickCount64()))btns|=XI_X;
         rt=g_nextReloadTrigger[fireHand].Update(g_nextBlockFire,rt);
-        lt=g_nextReloadTrigger[altHand].Update(g_nextOwnsGrip&&altHand==0,lt);
+        lt=g_nextReloadTrigger[altHand].Update(g_nextOwnsGrip,lt);
     }
-    UpdateVrUiPointer(fireHand==1?rt:lt,true);
+    // rt is the weapon-hand trigger; the menu ray leaves the same controller.
+    UpdateVrUiPointer(rt,true);
     const auto primaryGate=g_vrUiTrigger[fireHand].Update(uiMenu?uipointer::Context::Menu:uipointer::Context::Gameplay,true,rt>(uiMenu?.5f:.1f),Rd(g_vrUiValid)!=0);
     const auto alternateGate=g_vrUiTrigger[altHand].Update(uiMenu?uipointer::Context::Menu:uipointer::Context::Gameplay,true,lt>(uiMenu?.5f:.1f),Rd(g_vrUiValid)!=0);
     if(uiMenu) {
         static settingspanel::Click lockerLoadoutClick;
-        const bool selectPressed=fireHand==1?primaryGate.selectPressed:alternateGate.selectPressed;
+        const bool selectPressed=primaryGate.selectPressed;
         const bool lockerUi=Rd(g_lockerVrLoadout)&&Rd(g_vrUiWeaponLocker)&&LockerVrLoadoutPublish::CanInteract();
         LONG pointerU=500000,pointerV=500000;
         if(Rd(g_vrUiValid))ReadVrUiPair(pointerU,pointerV);
         const float pointerUf=pointerU/1000000.0f,pointerVf=pointerV/1000000.0f;
         const bool lockerTarget=lockerUi&&Rd(g_vrUiValid)&&
             LockerVrLoadout::PointerHitsModTarget(pointerUf,pointerVf);
-        const bool menuPointerHeld=(fireHand==1?rt:lt)>0.5f||getBool(g_actUiSelect);
+        const bool menuPointerHeld=rt>0.5f||getBool(g_actUiSelect);
         const bool lockerPressed=lockerUi&&lockerLoadoutClick.Update(lockerTarget,menuPointerHeld&&lockerTarget);
         bool lockerConsumed=false;
         if(lockerPressed)lockerConsumed=LockerVrLoadout::OnPointerSelect(pointerUf,pointerVf);
         if(!lockerUi)lockerLoadoutClick.Update(false,false);
         if(selectPressed&&!lockerConsumed&&!lockerTarget)InterlockedExchange(&g_vrUiDown,1);
-        else if((fireHand==1?rt:lt)<=.5f||!Rd(g_vrUiValid)||lockerConsumed||lockerTarget)
+        else if(rt<=.5f||!Rd(g_vrUiValid)||lockerConsumed||lockerTarget)
             InterlockedExchange(&g_vrUiDown,0);
         rt=lt=0; // Menu selection cannot publish gameplay trigger state.
         btns&=~WORD(XI_A|XI_B);
@@ -13039,8 +13049,10 @@ void SyncXRInput(XrTime displayTime) {
         static float lastAmp[2] = { -1.0f, -1.0f };
         static int   refresh = 0;
         ++refresh;
-        const LONG raw[2] = { InterlockedCompareExchange(&g_rumbleL, 0, 0),
-                              InterlockedCompareExchange(&g_rumbleR, 0, 0) };
+        const LONG lowMotor = InterlockedCompareExchange(&g_rumbleL, 0, 0);
+        const LONG highMotor = InterlockedCompareExchange(&g_rumbleR, 0, 0);
+        const LONG raw[2] = { handedness::Motor(g_leftHanded!=0, 0, lowMotor, highMotor),
+                              handedness::Motor(g_leftHanded!=0, 1, lowMotor, highMotor) };
         const bool damageAllowed=Rd(g_damagePulses)&&hapticsAllowed&&!Rd(g_gamePaused)&&
             !Rd(g_inCinematic)&&!uiMenu&&!Rd(g_panelOpen)&&
             g_xrSessionState==XR_SESSION_STATE_FOCUSED;
@@ -17971,7 +17983,9 @@ static void BuildGunTransform(float C[4][4], const float p[3],
 // the player looks around, then add the existing 6-DOF head offset when rendering.
 static void HolsterHipWorld(float H[3], bool includeHmdOffset) {
     const float y = g_baseYaw * (6.2831853f / 65536.0f);
-    const weaponholster::V3 hip = weaponholster::HipPoint(g_holsterConfig, y);
+    auto worn = g_holsterConfig; // the gun hangs on the weapon side
+    worn.right = handedness::Lateral(g_leftHanded!=0, worn.right);
+    const weaponholster::V3 hip = weaponholster::HipPoint(worn, y);
     H[0] = hip.x; H[1] = hip.y; H[2] = hip.z;
     if (includeHmdOffset && g_gunHeadOffset) {
         H[0] += g_hmdOffset[0];
@@ -19405,11 +19419,11 @@ static int PrepareIndependentLeft(IDirect3DDevice9* dev, UINT verts, UINT first,
     // publish a wrist here. Retarget the measured SVNG mount through the two
     // bind wrists rather than using the standalone OpenXR overlay pose.
     if(!KnifeDisabledByTmd()&&tmdGloves&&g_knifeHandGrip&&g_knifeHandAssetReady&&g_hipKnifeReady&&
-       g_hipKnifeVisible&&g_hipKnifeState.held==1&&handValid[1]&&
-       !Rd(g_twoHandActive)&&wristSlot[1]>=0&&g_nativeCuffClosure&&
+       g_hipKnifeVisible&&g_hipKnifeState.held==AimHand()&&handValid[AimHand()]&&
+       !Rd(g_twoHandActive)&&wristSlot[AimHand()]>=0&&g_nativeCuffClosure&&
        g_nativeCuffRenderer.Ready()&&armnatural::TmdBind().ready){
         g_knifeHandPoseThisDraw=armbind::FromGpu(
-            reinterpret_cast<const float(*)[4]>(&changed[wristSlot[1]*3]),g_knifeHandWrist);
+            reinterpret_cast<const float(*)[4]>(&changed[wristSlot[AimHand()]*3]),g_knifeHandWrist);
         g_knifeHandTmdThisDraw=g_knifeHandPoseThisDraw;
         if(g_knifeHandPoseThisDraw)std::memcpy(g_knifeHandLocal.m,local,sizeof(local));
     }
@@ -19441,19 +19455,20 @@ static int PrepareIndependentLeft(IDirect3DDevice9* dev, UINT verts, UINT first,
             g_nextWristStagedFromTmd=carrySource==weaponcarry::WristSource::Tmd;
         }
     }
-    // Publish only the exact physical-left wrist from this draw's validated
+    // Publish only the exact off-hand wrist from this draw's validated
     // section palette. The tracking map is the same one used by reload carry;
     // no ActorX sign conversion or controller pose is applied a second time.
-    if(Rd(g_equipmentHud)&&wristSlot[0]>=0&&handValid[0]){
+    const int hudHand=OffHand();const unsigned hudBone=handedness::Wrist(hudHand);
+    if(Rd(g_equipmentHud)&&wristSlot[hudHand]>=0&&handValid[hudHand]){
         const armbind::Mat* bind=nullptr;
         bool fromTmd=false;
         static armbind::Mat noTmdBind[90];static bool noTmdReady=false;
-        if(gloves&&wristBone[0]==9){
+        if(gloves&&wristBone[hudHand]==hudBone){
             if(!noTmdReady)noTmdReady=armbind::BuildReference(bindassets::noTmd,90,noTmdBind);
-            if(noTmdReady)bind=&noTmdBind[9];
+            if(noTmdReady)bind=&noTmdBind[hudBone];
         }
-        else if(tmdGloves&&wristBone[0]==9&&armnatural::TmdBind().ready){
-            bind=&armnatural::TmdBind().bind[9];fromTmd=true;
+        else if(tmdGloves&&wristBone[hudHand]==hudBone&&armnatural::TmdBind().ready){
+            bind=&armnatural::TmdBind().bind[hudBone];fromTmd=true;
         }
         armbind::Mat tracking,actualLocal,actualBase=centurionvisual::Identity(),desired;
         std::memcpy(actualLocal.m,local,sizeof(local));
@@ -19463,9 +19478,9 @@ static int PrepareIndependentLeft(IDirect3DDevice9* dev, UINT verts, UINT first,
         if(bind&&weaponreload::TrackingMap({g_centrePos[0],g_centrePos[1],g_centrePos[2]},
               g_centreYaw,g_baseYaw*(6.2831853f/65536.f),MetresToUU(),tracking)&&
            wristhud::FinalWrist(*bind,
-              reinterpret_cast<const float(*)[4]>(changed+wristSlot[0]*3),actualLocal,actualBase,tracking,desired)){
+              reinterpret_cast<const float(*)[4]>(changed+wristSlot[hudHand]*3),actualLocal,actualBase,tracking,desired)){
             g_equipmentWristStaged={true,fromTmd,g_playerPawn,GetTickCount64(),
-                (ULONGLONG)InterlockedCompareExchange64(&g_handPoseSampleMs[0],0,0),desired,tracking,wristdepth::state.frame};
+                (ULONGLONG)InterlockedCompareExchange64(&g_handPoseSampleMs[hudHand],0,0),desired,tracking,wristdepth::state.frame};
         }
     }
     if(physicalActive&&((gloves&&slots==(int)gloveisolate::kNoTmdCookedPaletteCount)||
@@ -19504,7 +19519,7 @@ static int PrepareIndependentLeft(IDirect3DDevice9* dev, UINT verts, UINT first,
             reinterpret_cast<const float (*)[4]>(changed),
             g_leftHanded?hardwareDelta:delta,shortSleeve);
     // Internal palette writes must bypass camera/HUD upload classification.
-    if(g_tmdKnifePaletteProbe&&tmdGloves&&g_hipKnifeState.held==1){
+    if(g_tmdKnifePaletteProbe&&tmdGloves&&g_hipKnifeState.held==AimHand()){
         static unsigned samples=0;
         if(samples++<4){
             Log("tmd-knife-source: frame=%ld hands=%ld moved=%d weaponGrip=%d support=%d slots=%d",
@@ -19898,7 +19913,8 @@ static void DrawKnifeWithNativeGlove(IDirect3DDevice9* dev,INT baseVertex,UINT v
     if(ok){
         armbind::Mat mount=g_knifeHandData.mount[g_hipKnifeState.held];
         if(g_knifeHandTmdThisDraw)ok=knifehand::RetargetMount(mount,mount,
-            g_nativeGloveRenderer.WristReference(1),armnatural::TmdBind().bind[51]);
+            g_nativeGloveRenderer.WristReference(g_hipKnifeState.held),
+            armnatural::TmdBind().bind[handedness::Wrist(g_hipKnifeState.held)]);
         if(ok){
             skeletal::Multiply(a.m,mount.m,g_knifeHandWrist.m);
             skeletal::Multiply(b.m,a.m,g_knifeHandLocal.m);
@@ -19978,7 +19994,7 @@ static bool FgHidden(IDirect3DDevice9* dev,UINT verts, UINT first, UINT triangle
        gloveisolate::TmdHardwareCutApplies((int)Rd(g_gloveIsolate),verts,first,triangles)&&DualWeaponTmdContext()&&
        Rd(g_rtIsScene)&&!g_boundShaderLayout.shadow&&FgMatchWindow())
         return tmdsupport::HideHardware(Rd(g_twoHandActive)!=0,TmdSupportAssemblyEnabled(),
-            true,g_handPoseValid[0] && g_handPositionValid[0]);
+            true,g_handPoseValid[OffHand()] && g_handPositionValid[OffHand()]);
     if(g_gloveExperiment && gloves::ReplaceSection(CustomGlovesEligible(),verts,first,triangles,
         Rd(g_rtIsScene)!=0,g_boundShaderLayout.shadow,g_boundShaderLayout.bones,
         g_boundShaderLayout.boneRegs,g_boundShaderLayout.local,
@@ -22047,7 +22063,7 @@ HRESULT STDMETHODCALLTYPE Hook_DrawIndexedPrim(IDirect3DDevice9* dev, D3DPRIMITI
         gloveisolate::TmdHardwareCutApplies((int)Rd(g_gloveIsolate),numVertices,startIndex,primCount)&&DualWeaponTmdContext()&&
         Rd(g_rtIsScene)&&!g_boundShaderLayout.shadow&&FgMatchWindow();
     if(dualHardware && tmdsupport::HideHardware(Rd(g_twoHandActive)!=0,TmdSupportAssemblyEnabled(),
-        independentRegs!=0,g_handPoseValid[0] && g_handPositionValid[0]))nSeg=0;
+        independentRegs!=0,g_handPoseValid[OffHand()] && g_handPositionValid[OffHand()]))nSeg=0;
     const bool guardedMixedTmd = dualtmd::GuardMixedTmdSection(
         g_tmdShortGauntlet, DualWeaponTmdContext(),
         g_sceneMode.Current()==vrscene::Mode::GameplayStereo,
@@ -22317,7 +22333,7 @@ HRESULT STDMETHODCALLTYPE Hook_DrawIndexedPrim(IDirect3DDevice9* dev, D3DPRIMITI
     // indices and the ordinary independent palette. Only the bound SVTG draw
     // receives the staged sleeve+hardware palette.
     const bool shortPaletteCommit=tmdsleeve::CommitAllowed(shortTmdBuffer && nativeIndices.valid,
-        g_independentHands && g_handPoseValid[0] && g_handPositionValid[0],shortSleeveReady,independentRegs);
+        g_independentHands && g_handPoseValid[OffHand()] && g_handPositionValid[OffHand()],shortSleeveReady,independentRegs);
     const HRESULT sleevePaletteHr=shortTmdBuffer && nativeIndices.valid?
         (shortPaletteCommit?g_origSetVSConstF(dev,5,&shortSleevePalette[0][0],independentRegs):E_FAIL):S_OK;
     float cylinderSaved[15][4];CenturionDrawReplay cylinderReplay;
@@ -31394,10 +31410,10 @@ void DrawHipKnife(IDirect3DDevice9* dev){
     // knife and then a second knife with the glove in both eyes. Reserve the
     // current frame for the exact native TMD cuff route when it can draw.
     const bool tmdJointEligible=g_knifeHandGrip&&g_knifeHandAssetReady&&g_hipKnifeReady&&
-        g_hipKnifeVisible&&g_hipKnifeState.held==1&&Rd(g_haveTMD)==1&&
+        g_hipKnifeVisible&&g_hipKnifeState.held==AimHand()&&Rd(g_haveTMD)==1&&
         DualWeaponTmdContext()&&g_independentHands&&Rd(g_gloveIsolate)==2&&
         g_nativeCuffClosure&&g_nativeCuffRenderer.Ready()&&
-        armnatural::TmdBind().ready&&g_handPoseValid[1]&&g_handPositionValid[1]&&
+        armnatural::TmdBind().ready&&g_handPoseValid[AimHand()]&&g_handPositionValid[AimHand()]&&
         !Rd(g_twoHandActive)&&!NativeAnimatedHandsNow()&&
         g_sceneMode.Current()==vrscene::Mode::GameplayStereo&&
         g_xrSessionState==XR_SESSION_STATE_FOCUSED&&Rd(g_dupDraws)!=0&&g_haveEyes;
@@ -31897,7 +31913,7 @@ static void UpdateCenturionReload(bool context,bool grip,bool supportLatched,boo
     const float shoulderYaw=centurionreload::AnchorYaw(g_centurionState,f.bodyYaw);
     f.pouch=centurionreload::Pouch(shoulderHead,shoulderYaw,g_centurionConfig).p;
     if(g_hipKnifeEnabled&&g_hipKnifeReady)
-        f.knifeNear=centurionreload::Near(f.hand,hipknife::Hip(head,g_centreYaw,g_hipKnifeConfig).p,g_hipKnifeConfig.radius);
+        f.knifeNear=centurionreload::Near(f.hand,hipknife::Hip(head,g_centreYaw,WornKnifeConfig()).p,g_hipKnifeConfig.radius);
     const bool gripEdge=f.grip&&!g_centurionState.priorGrip;
     const auto previousPhase=g_centurionState.phase;
     const auto result=centurionreload::Update(g_centurionState,f,g_centurionConfig);
@@ -32661,7 +32677,7 @@ static int DrawUiRemasterWheelPair(IDirect3DDevice9* dev,const wheel_layout::Met
 }
 void DrawWeaponWheel(IDirect3DDevice9* dev) {
     if (!dev || !VrModeOn() || !Rd(g_dupDraws) || !Rd(g_weaponWheelOpen) ||
-        !g_handPositionValid[1] || !g_haveEyes || !g_origSetRenderTarget) return;
+        !g_handPositionValid[AimHand()] || !g_haveEyes || !g_origSetRenderTarget) return;
     if (Rd(g_katorgaHud) && InterlockedCompareExchange(&g_hudAtlasState, 0, 0) == 0)
         MaybeLoadHudAtlas(dev);
     IDirect3DSurface9* back = nullptr;
@@ -33280,9 +33296,9 @@ void DrawEquipmentWrist(IDirect3DDevice9* dev){
     if(!TryAcquireSRWLockShared(&g_equipmentWristLock))return;
     pose=g_equipmentWrist;ReleaseSRWLockShared(&g_equipmentWristLock);
     const auto now=GetTickCount64();
-    if(!pose.valid||pose.pawn!=g_playerPawn||!g_handPositionValid[0]||
+    if(!pose.valid||pose.pawn!=g_playerPawn||!g_handPositionValid[OffHand()]||
        !wristhud::Current(pose.sampled,now)||
-       !wristhud::Current(pose.controllerSample,now)){shown=false;EquipmentGateReceipt(1,"missing/foreign/stale final left wrist or controller");return;}
+       !wristhud::Current(pose.controllerSample,now)){shown=false;EquipmentGateReceipt(1,"missing/foreign/stale final off-hand wrist or controller");return;}
     if(occluded&&(!depthReady||pose.frame!=wristdepth::state.frame)){
         if(Rd(g_equipmentHudTrace)){static unsigned receipts=0;
             if(receipts<4){++receipts;const auto& s=wristdepth::state;
@@ -33309,6 +33325,10 @@ void DrawEquipmentWrist(IDirect3DDevice9* dev){
     auto point=[&](float x,float y){
         // Rotate the complete logical display, not the controller or wrist.
         // The physical 155 x 104 mm footprint is unchanged.
+        // Mirroring the surface for the right wrist also mirrors the glyphs, so
+        // the logical columns are reversed first and the text stays readable.
+        const bool rightWrist=OffHand()==1;
+        if(rightWrist)x=1.f-x;
         if(Rd(g_equipmentHudTextQuarterTurn))wristdepth::QuarterTurn(x,y);
         const float a=(x-.5f)*w,b=(.5f-y)*h;
         const float rx=a*cr-b*sr,ry=a*sr+b*cr;
@@ -33321,7 +33341,7 @@ void DrawEquipmentWrist(IDirect3DDevice9* dev){
         // Inner/palm face reverses the surface basis as well as its normal.
         // Merely translating the old outer face exposes the text's back side.
         const bool inner=Rd(g_equipmentHudInnerWrist)!=0;
-        const auto p=centurionvisual::Point(wristdepth::SurfacePoint(px,py,pz,ox,oy,oz,inner),pose.tracking);
+        const auto p=centurionvisual::Point(wristdepth::WornPoint(rightWrist,px,py,pz,ox,oy,oz,inner),pose.tracking);
         return uipointer::V{p.x,p.y,p.z};};
     const auto center=point(.5f,.5f),right=point(1.f,.5f),up=point(.5f,0.f);
     const float ax=right.x-center.x,ay=right.y-center.y,az=right.z-center.z;
@@ -33567,7 +33587,7 @@ void DrawHealthPlate(IDirect3DDevice9* dev) {
     if (!handhud::Visible(Rd(g_healthPlate) != 0, VrModeOn(), Rd(g_dupDraws) != 0,
                           hudGameplay, Rd(g_gamePaused) != 0, Rd(g_vrUiMenu) != 0,
                           Rd(g_panelOpen) != 0, Rd(g_inCinematic) != 0) ||
-        !g_handPositionValid[0] || !g_haveEyes || !g_origSetRenderTarget || !g_origDrawPrimUP) {
+        !g_handPositionValid[OffHand()] || !g_haveEyes || !g_origSetRenderTarget || !g_origDrawPrimUP) {
         // MAIN falsifier probe: names the exact blocking gate (one line per
         // session). A full gameplay session without any plate line means this
         // fired every frame — read the flags, do not guess placement.
@@ -33576,7 +33596,7 @@ void DrawHealthPlate(IDirect3DDevice9* dev) {
             saidGate = true;
             Log("health plate: gate blocked (flag=%d vr=%d dup=%d paused=%d hand=%d eyes=%d)",
                 (int)Rd(g_healthPlate), VrModeOn() ? 1 : 0, (int)Rd(g_dupDraws),
-                (int)Rd(g_gamePaused), g_handPositionValid[0] ? 1 : 0,
+                (int)Rd(g_gamePaused), g_handPositionValid[OffHand()] ? 1 : 0,
                 g_haveEyes ? 1 : 0);
         }
         g_hbShown=false;
@@ -33611,7 +33631,7 @@ void DrawHealthPlate(IDirect3DDevice9* dev) {
         }
         return;
     }
-    const uipointer::V hand{ g_handLastPos[0].x, g_handLastPos[0].y, g_handLastPos[0].z };
+    const uipointer::V hand{ g_handLastPos[OffHand()].x, g_handLastPos[OffHand()].y, g_handLastPos[OffHand()].z };
     const uipointer::V head{ g_headPosXR[0], g_headPosXR[1], g_headPosXR[2] };
     const uipointer::V fwd = VrUiRotate(g_eyePose[0].orientation, { 0, 0, -1 });
     if (!g_hbShown && healthbar::FaceRaiseShow(hand.x, hand.y, hand.z, head.x, head.y, head.z,

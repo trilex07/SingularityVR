@@ -123,6 +123,18 @@ int main(){
      float m[4][4];CHECK(Projection(1,1,m));CHECK(m[2][3]==-1);CHECK(!Projection(0,1,m));}
     {TriggerGate g;CHECK(g.Update(false,.7f)==.7f);CHECK(g.Update(true,.7f)==0);
      CHECK(g.Update(false,.7f)==0);CHECK(g.Update(false,0)==0);CHECK(g.Update(false,.7f)==.7f);}
+    // Left-handed: the belt point moves to the other hip and the hand that may
+    // draw the knife with a TMD is the left one. Default Frame = right-handed.
+    {const V head{.2f,1.6f,-.1f};Config c,m;m.left=-c.left;const float yaw=.7f;
+     const Q inverse{0,-std::sin(yaw*.5f),0,std::cos(yaw*.5f)};
+     const V a=Rotate(inverse,Hip(head,yaw,c).p-head),b=Rotate(inverse,Hip(head,yaw,m).p-head);
+     CHECK(a.x<0&&std::fabs(a.x+b.x)<1e-5f&&std::fabs(a.y-b.y)<1e-5f&&std::fabs(a.z-b.z)<1e-5f);
+     CHECK(Frame{}.weaponHand==1);}
+    for(int weapon=0;weapon<2;++weapon)for(int hand=0;hand<2;++hand){
+     State s;Frame f=Base();f.nativeKnife=false;f.hasTMD=true;f.noWeapon=true;f.weaponHand=weapon;
+     f.free[0]=f.free[1]=true;f.hand[hand].p=f.hip.p;f.hand[1-hand].p=f.hip.p+V{1,0,0};
+     f.grip[0]=f.grip[1]=false;Update(s,f);f.nowMs+=11;f.grip[hand]=true;
+     CHECK((Update(s,f)==Event::Picked)==(hand==weapon));CHECK(s.held==(hand==weapon?hand:-1));}
     // MAIN round 20 grab window: squeeze outside the radius, then reach in.
     {State s;Frame f=Base();f.hand[0].p=f.hip.p+V{.5f,0,0};f.grip[0]=f.grip[1]=false;Update(s,f);
      f.nowMs+=11;f.grip[0]=true;CHECK(Update(s,f)==Event::None);   // edge far from belt

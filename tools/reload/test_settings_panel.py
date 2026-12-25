@@ -8,10 +8,16 @@ OVERLAY = (ROOT / "spikes/view_matrix/vr_menu_overlay.h").read_text(encoding="ut
 
 
 class SettingsPanelTests(unittest.TestCase):
-    def test_aggregate_trigger_and_right_hand_selection(self):
+    def test_aggregate_trigger_and_weapon_hand_selection(self):
         self.assertIn("ReadPanelTrigger(g_actFire, pollOff)", SOURCE)
         self.assertIn("ReadPanelTrigger(g_actAltFire, pollOff)", SOURCE)
-        self.assertIn("panelFireHand == 1 ? panelRt : panelLt", SOURCE)
+        # g_actFire is the weapon-hand trigger in both layouts and the menu ray
+        # leaves the same controller, so neither may name a physical side.
+        self.assertIn("panelPointerHeld = panelRt > 0.5f || getBool(g_actUiSelect)", SOURCE)
+        self.assertIn("UpdateVrUiPointer(rt,true);", SOURCE)
+        overlay = (ROOT / "spikes/view_matrix/vr_menu_overlay.h").read_text(encoding="utf-8")
+        self.assertIn("VrUiRotate(g_handAimOrientation[AimHand()],{0,0,-1})", overlay)
+        self.assertNotIn("g_handLastPos[1]", overlay)
         self.assertIn("panelClick.Update(true, panelPointerHeld)", SOURCE)
         self.assertIn("panelClick.Update(false, false)", SOURCE)
 
@@ -47,11 +53,31 @@ class SettingsPanelTests(unittest.TestCase):
         self.assertIn("$targets['Diagnostic/VrSettingsSessionOnly']='1'", config)
 
     def test_tmd_help_matches_shipped_sense_actions(self):
-        self.assertIn('"/user/hand/left/input/trigger/value",     "Impulse"', SOURCE)
-        self.assertIn('"/user/hand/left/input/x/click",           "AgeYoung"', SOURCE)
+        # Paths are checked action by action in test-xr-binding-profiles.cpp.
+        for action, key in (("impulse", "Impulse"), ("ageyoung", "AgeYoung")):
+            self.assertRegex(SOURCE, r'xrbind::Path\("%s"\),\s+"%s"' % (action, key))
         self.assertIn('"L2: IMPULSE (LEFT TRIGGER)"', SOURCE)
         self.assertIn('"LEFT SQUARE: AGE / RENOVATE"', SOURCE)
         self.assertIn('case PR_TMD_HELP_IMPULSE: case PR_TMD_HELP_AGE: case PR_TMD_HELP_RULES:', SOURCE)
+
+    def test_handedness_rows_are_reachable_in_both_menus(self):
+        full = SOURCE[SOURCE.index("const uint8_t kPageRows["):SOURCE.index("const char* kPageName[")]
+        minimal = SOURCE[SOURCE.index("const int kMinimalControls[]"):SOURCE.index("inline int PanelCountForPage")]
+        for rows in (full, minimal):
+            self.assertIn("PR_LEFTHAND", rows)
+            self.assertIn("PR_SWAPSTICKS", rows)
+        # Bindings freeze at attach: the menu edits the pending value only.
+        self.assertIn("(g_leftHandedPending != g_leftHanded) ? \"  *RESTART*\"", SOURCE)
+        self.assertIn('GetPrivateProfileIntA("Input", "LeftHanded", 0, path)', SOURCE)
+        self.assertIn('GetPrivateProfileIntA("Input", "SwapSticks", 0, path)', SOURCE)
+
+    def test_controls_come_from_the_shared_binding_table(self):
+        table = (ROOT / "spikes/view_matrix/xr_binding_profiles.h").read_text(encoding="utf-8")
+        suggest = SOURCE[SOURCE.index("} fixed[] = {"):SOURCE.index("const char* hp[2]")]
+        import re
+        used = set(re.findall(r'xrbind::Path\("(\w+)"\)', SOURCE)) | set(re.findall(r'\{ g_act\w+, "(\w+)" \}', suggest))
+        self.assertEqual(used, set(re.findall(r'^    \{"(\w+)",', table, re.M)))
+        self.assertNotIn("khr/generic_controller\",", SOURCE)
 
     def test_centurion_probe_does_not_write_a_new_shot_direction(self):
         start = SOURCE.index('if(g_centurionAimProbe&&am==11')
