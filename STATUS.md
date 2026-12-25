@@ -1,3 +1,10 @@
+## 2026-12-25 left-handed mode in the simulator (xrsim, not PHYSICALLY_VERIFIED)
+
+Real game, both eyes inspected, options off and on. Off is unchanged. On: gun, menu ray, fire, hits, TMD, reload, wheel and
+SwapSticks follow the documented hands. The first run showed gloves in the pose of the other hand; mirrored_glove.h fixes it for
+the gun, the gauntlet, the two-handed hold and the carried magazine. Older open defect: after loading a save the world is a
+split mono picture until the first shot. Details and gaps: docs/handoffs/left-handed-20261225.md.
+
 ## 2026-12-25 left-handed mode completed (L1_PASS)
 
 Input/LeftHanded (next start) and Input/SwapSticks (live) default to 0 and have VR Settings rows. One table,

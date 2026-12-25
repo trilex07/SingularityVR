@@ -1,7 +1,7 @@
 # Left-handed mode, 2026-12-25
 
 Branch claude/left-handed-1225 on a051ee1e. Commit 2e1d9d76 was ported by hand, then completed.
-No push, installation, game launch, simulator or headset run.
+Simulator trial done, see Evidence. No push, installation or headset run.
 
 ## Settings
 
@@ -68,18 +68,55 @@ opt-in khr/simple_controller: poses, haptics, both triggers and menu only. It ca
 - Off hand: TMD hardware and its tracking checks, health plate, wrist equipment display (mirrored with readable text).
 - Knife with the TMD glove: only the weapon hand may draw it, on either side.
 
+## Glove poses
+
+The original animation has a right hand on the gun and a left hand in the TMD gauntlet. A glove that only changes controllers
+keeps the pose of its old job. mirrored_glove.h gives each glove the live pose of its partner, reflected in bind space
+(the reference skeleton is symmetric) and again about a plane in the world: the gun's lateral plane, the wrist inside the
+gauntlet, or the controller. Two reflections are a proper rotation, so no mesh is turned inside out and no asset changes.
+If a partner bone, tracking or a finite matrix is missing, the palette keeps the earlier glove.
+The two-handed hold uses the mirror image of the authored pair when the right-handed game would use that pair. A carried
+magazine or speedloader uses the left-wrist mount with its palm offset negated.
+
 ## Still right-handed
 
-- No mesh is mirrored. Bolts, ejection ports, sights and hand poses are the original right-handed ones.
-- Authored support pairs, the single-hand weapon grip and the dual gun-pose wrist slot are measured for the right hand and
-  stay off in left-handed mode; independent wrists are used.
-- TmdSupportGauntlet hardware is hidden while the left-handed player supports the gun with the TMD hand.
+- Gun and gauntlet meshes: bolts, ejection ports and sights are the original right-handed ones.
+- TmdSupportGauntlet hardware is hidden while the left-handed player supports the gun with the TMD hand; the glove sleeve
+  ends in a stump there. Right-handed play shows the gauntlet.
+- Sniper rifle support and the glove without the TMD while it carries a magazine keep the unmirrored right-hand pose.
 - Cinematics and native hand animations keep the original hands.
 
 ## Evidence
 
-See STATUS.md for the results. L1 only: CPU and GPU fixtures, source checks and an x86 build. No picture was seen, so gun position in
-the left hand, palm fit, the mirrored wrist display and the holster side are unverified.
+Host: test-mirrored-glove (all glove bones, two sections, five gun references, determinant, gauntlet wrist, magazine mounts,
+rejected input), the test-dual-weapon-tmd.ps1 suite, carry, polish and reload tests, x86 build.
+tools/reload/test_tracked_cylinder_wiring.py has one failure that is older than this branch.
+
+xrsim, 2026-12-25, Touch profile, real game, both eyes inspected. This is simulator evidence, not headset acceptance.
+
+Right-handed (LeftHanded=0): start, menu, gun, TMD, fire, impulse, two-handed hold and manual reload as before; repeated with the final build.
+
+Left-handed (LeftHanded=1):
+- Log shows LEFT-HANDED and all mirrored bindings; no binding suggestion failed.
+- Menu ray and click on the left controller. Gun on the left controller, TMD on the right, each moves alone.
+- Left trigger fires; bullet holes appear where the left hand aims.
+- Right trigger impulse and right A age reach the TMD (age had no valid target). The heal button reaches the heal routine with
+  both layouts (Y, or X with ReloadControlLayout=1) and does not pause; it answered "already at full health", so a real heal
+  was not seen. Right B pauses.
+- Manual reload of the assault rifle: eject, spare from behind the right shoulder, insert, 18 to 38 rounds. With
+  ReloadControlLayout=0 the left grip reloads.
+- Weapon wheel opens on the left stick click and the left hand selects. All four guns were held with one and two hands.
+- The settings row shows *RESTART*; SwapSticks works at once: right stick walks, left stick turns.
+- First run found the gloves in the wrong pose (right hand across the gauntlet, left hand open beside the grip, spare magazine
+  on the back of the hand, support hand in front of the fore-end). Fixed and seen fixed.
+
+Seen in both modes and in the earlier build, not changed here:
+- After loading a save the world is one wide mono picture split across both eyes until a shot is fired (sometimes an
+  impulse and a shot). The log says TRUE STEREO is ON but NOTHING was split.
+- After a TMD power the hand stays raised and manual reload stays blocked until the next shot.
+
+Not covered: headset, holster, knife and heavy slots, a heal with damage taken, reload of the other three guns, laser line
+(not visible in these captures in either mode), haptics, other controller profiles.
 
 ## One simulator run
 
