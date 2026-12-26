@@ -155,3 +155,6 @@ offline-deliverables/
 /build/cinema-framing/
 
 /build/gravity-audio/
+
+# Local SDK build input
+vest_app.inc

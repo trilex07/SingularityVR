@@ -8425,7 +8425,7 @@ enum { PR_ENABLEVR = 0, PR_CUTSCENEVIEW, PR_CINEMAMATTE, PR_AIMMETHOD, PR_MOVEDI
        PR_RELOAD_HINTS, PR_CLOSE,
        PR_GOTO_NIS, PR_NIS_SHARPEN, PR_NIS_STRENGTH,
        PR_OLED_PRESET,
-       PR_HAPTICS, PR_HAPTIC_LEVEL, PR_GAZE_WHEEL, PR_GAZE_NIS, PR_STEREO_CINEMA,
+       PR_VEST, PR_HAPTICS, PR_HAPTIC_LEVEL, PR_GAZE_WHEEL, PR_GAZE_NIS, PR_STEREO_CINEMA,
        PR_GOTO_OPT, PR_TXFG_PROFILE, PR_TXFG_FRAMEGEN, PR_TXFG_CROSSGPU,
        PR_TXFG_BUDGET, PR_TXFG_STATUS, PR_TXFG_RESTORE, PR_DLAA, PR_DLAA_HIGH, PR_DLAA_FOCUS, PR_DLAA_AREA }; // append only
 
@@ -8468,7 +8468,7 @@ const uint8_t kPageRows[kPanelPages][kPanelRowsMax] = {
     { PR_ENABLEVR, PR_CUTSCENEVIEW, PR_CINEMAMATTE, PR_AIMMETHOD, PR_GOTO_CTRL, PR_GOTO_COMFORT,
       PR_GOTO_DISPLAY, PR_GOTO_ADV, PR_GOTO_WEAPON, PR_GOTO_TMD, PR_GOTO_HANDS, PR_GOTO_TUTORIAL, PR_GOTO_NIS },
     { PR_TURNMODE, PR_TURNSPEED, PR_SNAPANGLE, PR_TURNDIR, PR_MOVEDIR, PR_SWAPSTICKS,
-      PR_LEFTHAND, PR_RECENTERCHORD, PR_RECORDING, PR_HAPTICS, PR_HAPTIC_LEVEL, PR_BACK },
+      PR_LEFTHAND, PR_RECENTERCHORD, PR_RECORDING, PR_HAPTICS, PR_HAPTIC_LEVEL, PR_VEST, PR_BACK },
     { PR_CINESTICK, PR_CINECAM, PR_SHAKESCREEN, PR_BOBSTABILIZE, PR_BACK },
     // MUZZLE FX joins CROSSHAIR here rather than going on ADVANCED: both are "the game draws something
     // at the centre of your view that VR makes wrong", both are things a player judges by looking, and
@@ -8530,7 +8530,7 @@ const uint8_t kPageRows[kPanelPages][kPanelRowsMax] = {
     { PR_TXFG_PROFILE, PR_TXFG_FRAMEGEN, PR_TXFG_CROSSGPU, PR_TXFG_BUDGET, PR_TXFG_STATUS, PR_DLAA, PR_DLAA_HIGH, PR_DLAA_FOCUS, PR_DLAA_AREA, PR_TXFG_RESTORE, PR_BACK },
 };
 // ADVANCED lost MENU CAM in run 180 and gained WEAPON FX in 181; DISPLAY gained MUZZLE FX in 189.
-const int kPageCount[kPanelPages] = { 13, 12, 5, 13, 10, 7, 13, 6, 8, 6, 3, 9, 9, 11 };
+const int kPageCount[kPanelPages] = { 13, 13, 5, 13, 10, 7, 13, 6, 8, 6, 3, 9, 9, 11 };
 
 // Width per page, so a two-row sub-page is not as wide as the root. Sized to the longest row/title/
 // footer the page can display, not to what it happens to show now - that is what keeps the box from
@@ -8551,7 +8551,7 @@ int g_panelOptParent = 0;
 const int kMinimalRoot[] = { PR_GOTO_CTRL, PR_NOTESIZE, PR_POLISH, PR_UINARRATOR,
     PR_RELOAD_HINTS, PR_GOTO_NIS, PR_GOTO_OPT, PR_GOTO_TUTORIAL, PR_CLOSE };
 const int kMinimalControls[] = { PR_TURNMODE, PR_SNAPANGLE, PR_TURNSPEED, PR_MOVEDIR,
-    PR_SWAPSTICKS, PR_LEFTHAND, PR_RECENTERCHORD, PR_BACK };
+    PR_SWAPSTICKS, PR_LEFTHAND, PR_RECENTERCHORD, PR_VEST, PR_BACK };
 inline int PanelCountForPage(int page) {
     if (g_vrSettingsMinimal && page == 0) return (int)_countof(kMinimalRoot);
     if (g_vrSettingsMinimal && page == 1) return (int)_countof(kMinimalControls);
@@ -8687,6 +8687,7 @@ void PanelSaveRow(int rowId, const char* path) {
         case PR_OLED_PRESET:
             _snprintf_s(v, sizeof(v), _TRUNCATE, "%d", (int)g_oledGrading.GetPreset());
             WritePrivateProfileStringA("OLED", "Preset", v, path); return;
+        case PR_VEST: return;
         case PR_HAPTICS:
             _snprintf_s(v, sizeof(v), _TRUNCATE, "%ld", Rd(g_hapticsEnabled));
             WritePrivateProfileStringA("Haptics", "Enabled", v, path); return;
@@ -9082,6 +9083,7 @@ void PanelRowText(int row, char* out, size_t cap) {
                 Rd(g_nis.mode) == nis_upscale::kNISSharpen ? "SHARPEN" : "OFF"); break;
         case PR_NIS_STRENGTH:
             _snprintf_s(out, cap, _TRUNCATE, "NIS SHARPNESS  %ld%%", Rd(g_nis.sharpnessPct)); break;
+        case PR_VEST: _snprintf_s(out,cap,_TRUNCATE,"BHAPTICS        %ls",trilex_vest::label()+10); break;
         case PR_HAPTICS:
             _snprintf_s(out, cap, _TRUNCATE, "HAPTICS         %s", Rd(g_hapticsEnabled) ? "ON" : "OFF"); break;
         case PR_HAPTIC_LEVEL:
@@ -9629,6 +9631,7 @@ void PanelAdjust(int row, int dir) {
         case PR_HAPTICS:
             InterlockedExchange(&g_hapticsEnabled, Rd(g_hapticsEnabled) ? 0 : 1);
             ApplyHapticConfig(); break;
+        case PR_VEST: trilex_vest::set((trilex_vest::get()+(dir>=0?1:4))%5); break;
         case PR_HAPTIC_LEVEL: {
             LONG lv = Rd(g_hapticLevel) + (dir >= 0 ? 1 : -1);
             if (lv > 2) lv = 0;
@@ -29315,7 +29318,7 @@ void __fastcall Hook_ProcessEvent(void* self, void* edx, void* Stack, void* Resu
         AcquireSRWLockExclusive(&g_damageHapticsLock);
         const bool armed=g_damageHaptics.OnNativeReturn(true,damageBefore,after,GetTickCount64());
         ReleaseSRWLockExclusive(&g_damageHapticsLock);
-        if(armed) trilex_vest::cue(L"Local\\Trilex.Vest.v1.Singularity", 110, false);
+        if(armed) trilex_vest::cue(110, false);
         static unsigned receipts=0;if(armed&&receipts++<12)
             Log("damage haptics witness: local pawn=%08X Health=%d->%d pulse=85ms",(unsigned)damagedPawn,damageBefore,after);
     }
