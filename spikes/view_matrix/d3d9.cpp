@@ -201,6 +201,7 @@ static void BuildTmdAssemblyC(float C[4][4]);
 #include "tmd_gravity_decal.h"
 #include "weapon_shot_haptics.h"
 #include "damage_haptics.h"
+#include "vest_signal.h"
 #include "psvr2_client.h"
 #include <d3d11.h>
 #include "svr_dlaa.h"
@@ -29314,6 +29315,7 @@ void __fastcall Hook_ProcessEvent(void* self, void* edx, void* Stack, void* Resu
         AcquireSRWLockExclusive(&g_damageHapticsLock);
         const bool armed=g_damageHaptics.OnNativeReturn(true,damageBefore,after,GetTickCount64());
         ReleaseSRWLockExclusive(&g_damageHapticsLock);
+        if(armed) trilex_vest::cue(L"Local\\Trilex.Vest.v1.Singularity", 110, false);
         static unsigned receipts=0;if(armed&&receipts++<12)
             Log("damage haptics witness: local pawn=%08X Health=%d->%d pulse=85ms",(unsigned)damagedPawn,damageBefore,after);
     }
