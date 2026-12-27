@@ -10,6 +10,10 @@ using vrscene::Mode;
 using vrscene::Signals;
 
 int main() {
+    assert(vrscene::ForegroundColorDraw(true,false));
+    assert(!vrscene::ForegroundColorDraw(true,true));
+    assert(!vrscene::ForegroundColorDraw(false,false));
+    assert(!vrscene::ForegroundColorDraw(false,true));
     assert(vrscene::GameplayMeshCensus(Mode::GameplayStereo,Mode::GameplayStereo));
     const Mode nonGameplay[] = {Mode::CutsceneFlat,Mode::VideoFlat,Mode::MenuFlat,Mode::Unknown};
     for (Mode mode : nonGameplay) {
