@@ -20,5 +20,7 @@ int main() {
     assert(!DotFits(639, 360, 2, 0, 0, 640, 720));
     assert(!DotFits(641, 360, 2, 640, 0, 1280, 720));
     assert(!DotFits(960, 719, 2, 640, 0, 1280, 720));
+    assert(WeaponReady(true, false));
+    assert(!WeaponReady(true, true) && !WeaponReady(false, false) && !WeaponReady(false, true));
     std::puts("PASS laser sight: style defaults, menu wrap, thin beam, stereo dot bounds");
 }

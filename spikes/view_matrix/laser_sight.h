@@ -12,6 +12,11 @@ constexpr int StepMode(bool enabled, Style style, int direction) {
     return (current + (direction < 0 ? 3 : 1)) % 4;
 }
 
+// The sight belongs to a gun in the hand, never to a holstered or hidden one.
+constexpr bool WeaponReady(bool presented, bool holstered) {
+    return presented && !holstered;
+}
+
 constexpr float BeamHalfWidth(float eyeWidth, Style style) {
     const float width = eyeWidth * .0015f + .5f;
     return style == Thin ? width * .5f : width;

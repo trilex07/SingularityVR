@@ -2270,8 +2270,8 @@ static LONG g_dualWeaponTmdGunPose=0; // opt-in exact-weapon normal-root retarge
 static dualtmdgunpose::Reference g_dualTmdGunPose;
 static LONG g_dualWeaponTmdRightWrist=0; // opt-in original TMD right-wrist target
 static bool g_trackedGripWrist=false; // opt-in anatomical grip pose; no guessed device mounting
-static bool g_trackedGripSupportContinuity=false; // default OFF; right wrist retained during support
-static bool g_trackedSupportAim=false; // default OFF; coherent long-gun support direction
+static bool g_trackedGripSupportContinuity=true; // default ON; right wrist retained during support
+static bool g_trackedSupportAim=true; // default ON; coherent long-gun support direction
 static LONG g_dualHandActionPose=0; // source-wrist normalization; default OFF
 static bool g_trackedDepthPrimeFix=false; // exact late-color siblings only; default OFF
 static bool g_trackedDepthPrimeProbe=false; // bounded first-refusal only; OFF
@@ -8562,7 +8562,7 @@ int g_panelImageParent = 3;
 int g_panelOptParent = 0;
 const int kMinimalRoot[] = { PR_GOTO_CTRL, PR_NOTESIZE, PR_POLISH, PR_UINARRATOR,
     PR_RELOAD_HINTS, PR_GOTO_NIS, PR_GOTO_OPT, PR_GOTO_TUTORIAL, PR_CLOSE };
-const int kMinimalControls[] = { PR_TURNMODE, PR_SNAPANGLE, PR_TURNSPEED, PR_MOVEDIR,
+const int kMinimalControls[] = { PR_TURNMODE, PR_SNAPANGLE, PR_TURNSPEED, PR_MOVEDIR, PR_LASER,
     PR_SWAPSTICKS, PR_LEFTHAND, PR_RECENTERCHORD, PR_VEST, PR_BACK };
 inline int PanelCountForPage(int page) {
     if (g_vrSettingsMinimal && page == 0) return (int)_countof(kMinimalRoot);
@@ -15123,7 +15123,7 @@ static HRESULT STDMETHODCALLTYPE ShadowTraceStretch(IDirect3DDevice9* dev,IDirec
 static ShadowSetPS shadowOriginalPS=nullptr;
 static bool g_tmdGravityDecalFix=false;
 static bool g_tmdWorldPrimeFix=true;
-static bool g_tmdValkyrieAttachmentOwnerFix=false;
+static bool g_tmdValkyrieAttachmentOwnerFix=true; // default ON
 static HRESULT STDMETHODCALLTYPE ShadowTraceSetPS(IDirect3DDevice9* dev,IDirect3DPixelShader9* ps) {
     const HRESULT hr = shadowOriginalPS(dev, ps);
     if (SUCCEEDED(hr)) {
@@ -30997,6 +30997,8 @@ void DrawLaserSight(IDirect3DDevice9* dev) {
     if (!InterlockedCompareExchange(&g_laserOn, 0, 0)) return;
     if (!VrModeOn() || !g_origDrawPrimUP) return;
     if (!InterlockedCompareExchange(&g_gunVerts, 0, 0)) return;    // no weapon in hand
+    // g_gunVerts survives holstering: without this the beam starts at the empty hand.
+    if (!lasersight::WeaponReady(WeaponPresentationInHands(), Rd(g_weaponHolstered) != 0)) return;
     if (!InterlockedCompareExchange(&g_dupDraws, 0, 0)) return;    // stereo off: nowhere to place it
 
     if (g_scenePresentMode != vrscene::Mode::GameplayStereo ||
@@ -39293,10 +39295,10 @@ void LoadIniSettings() {
     g_preferAimPose = GetPrivateProfileIntA("Input", "PreferAimPose", 0, path) != 0;
     g_alignFreeHands = GetPrivateProfileIntA("Render", "AlignFreeHands", 0, path) != 0;
     Log("ini: PreferAimPose=%d (dedicated tracked aim, legacy hand fallback)", g_preferAimPose);
-    g_trackedGripSupportContinuity=GetPrivateProfileIntA("Input","TrackedGripSupportContinuity",0,path)!=0;
-    g_trackedSupportAim=GetPrivateProfileIntA("Input","TrackedSupportAim",0,path)!=0;
-    Log("ini: TrackedSupportAim=%d (default OFF; existing tracked continuity; long-gun support ray shared with native aim)",g_trackedSupportAim?1:0);
-    Log("ini: TrackedGripSupportContinuity=%d (default OFF; requires TrackedGripWrist; right correction only during support)",g_trackedGripSupportContinuity?1:0);
+    g_trackedGripSupportContinuity=GetPrivateProfileIntA("Input","TrackedGripSupportContinuity",1,path)!=0;
+    g_trackedSupportAim=GetPrivateProfileIntA("Input","TrackedSupportAim",1,path)!=0;
+    Log("ini: TrackedSupportAim=%d (default ON; existing tracked continuity; long-gun support ray shared with native aim)",g_trackedSupportAim?1:0);
+    Log("ini: TrackedGripSupportContinuity=%d (default ON; requires TrackedGripWrist; right correction only during support)",g_trackedGripSupportContinuity?1:0);
     Log("ini: TrackedGripWrist=%d (default OFF; original anatomy -> live grip quaternion/position; shared hand/TMD/gun ride)",g_trackedGripWrist?1:0);
     g_trackedDepthPrimeFix=GetPrivateProfileIntA("Render","TrackedDepthPrimeFix",0,path)!=0;
     g_glovePrimeSiblings=GetPrivateProfileIntA("Render","GlovePrimeSiblings",0,path)!=0;
@@ -39312,8 +39314,8 @@ void LoadIniSettings() {
     g_tmdGravityDecalFix = GetPrivateProfileIntA("Render", "TmdGravityDecalFix", legacyGravityFilter, path) != 0;
     Log("ini: TmdGravityDecalFix=%d (captured TMD draw only, legacy setting=%d)",
         g_tmdGravityDecalFix ? 1 : 0, legacyGravityFilter);
-    g_tmdValkyrieAttachmentOwnerFix=GetPrivateProfileIntA("Render","TmdValkyrieAttachmentOwnerFix",0,path)!=0;
-    Log("ini: TmdValkyrieAttachmentOwnerFix=%d (verified Valkyrie attachment retains gun owner; default OFF)",g_tmdValkyrieAttachmentOwnerFix?1:0);
+    g_tmdValkyrieAttachmentOwnerFix=GetPrivateProfileIntA("Render","TmdValkyrieAttachmentOwnerFix",1,path)!=0;
+    Log("ini: TmdValkyrieAttachmentOwnerFix=%d (verified Valkyrie attachment retains gun owner; default ON)",g_tmdValkyrieAttachmentOwnerFix?1:0);
     Log("ini: TmdVisualAudit=%d (default OFF; three bounded neutral/sky/gravity-input driver traces + SBS, no visual correction)",g_tmdVisualAudit?1:0);
     g_tmdTrackedBeam=GetPrivateProfileIntA("Render","TmdTrackedBeam",0,path)!=0;
     g_tmdTrackedAgeParticles=GetPrivateProfileIntA("Render","TmdTrackedAgeParticles",0,path)!=0;

@@ -66,6 +66,7 @@ class SettingsPanelTests(unittest.TestCase):
         for rows in (full, minimal):
             self.assertIn("PR_LEFTHAND", rows)
             self.assertIn("PR_SWAPSTICKS", rows)
+            self.assertIn("PR_LASER", rows)
         # Bindings freeze at attach: the menu edits the pending value only.
         self.assertIn("(g_leftHandedPending != g_leftHanded) ? \"  *RESTART*\"", SOURCE)
         self.assertIn('GetPrivateProfileIntA("Input", "LeftHanded", 0, path)', SOURCE)
