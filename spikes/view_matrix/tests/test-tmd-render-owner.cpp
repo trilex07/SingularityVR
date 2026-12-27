@@ -6,6 +6,8 @@
 #include "../dual_weapon_tmd_policy.h"
 #include "../tmd_attachment_identity.h"
 #include "../weapon_reload_runtime.h"
+#include "../vr_scene_mode.h"
+#include "../tmd_gravity_decal.h"
 template<class T>T Rd(const T& v){return v;}
 LONG g_hideMeshIdx=3,g_fgRideAll=1,g_weaponHolstered=0,g_armsVerts=7444;
 LONG g_inForeground=1,g_fgDrawCount=18,g_fgRideBailed=0,g_fgRideBailCount=0;
@@ -31,6 +33,8 @@ namespace hipknife {template<class T>void Release(T*& p){if(p)p->Release();p=nul
 bool g_tmdValkyrieAttachmentOwnerFix=false,g_nextIBVerified[3]={true,false,false};
 OwnerBuffer nativeBuffer,otherBuffer;OwnerBuffer* g_nextIB[3]={&nativeBuffer,nullptr,nullptr};
 bool g_handPoseValid[2]={true,true},g_handPositionValid[2]={true,true};int AimHand(){return 1;}
+// The four-vertex world depth quad has its own fixture; it never matches these draws.
+bool g_tmdWorldPrimeFix=true;bool IsTmdWorldDepthQuad(OwnerDevice*){return false;}
 #define IDirect3DDevice9 OwnerDevice
 #define IDirect3DIndexBuffer9 OwnerBuffer
 #include "production-render-owner.inc"
