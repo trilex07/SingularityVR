@@ -39,14 +39,33 @@ function Stopped {
     if(-not (Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -ErrorAction Stop)){throw 'Full process visibility required'}
     if(@(Get-CimInstance Win32_Process -Filter "Name='Singularity.exe'" -ErrorAction Stop).Count){throw 'Singularity running: no asset writes'}
 }
-$manifestHash=Hash $manifestPath
-$m=Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
-if($m.schema -cne 'singularityvr-session-assets-delta-v1' -or @($m.files).Count -lt 1 -or
+# Parse the same bytes whose digest is checked. Never extend the general
+# campaign allowlist to admit arbitrary files in the asset directories.
+$manifestBytes=[IO.File]::ReadAllBytes($manifestPath)
+$manifestStream=[IO.MemoryStream]::new($manifestBytes,$false)
+try{$manifestHash=(Get-FileHash -InputStream $manifestStream -Algorithm SHA256).Hash.ToLowerInvariant()}
+finally{$manifestStream.Dispose()}
+$m=[Text.Encoding]::UTF8.GetString($manifestBytes).TrimStart([char]0xFEFF) | ConvertFrom-Json
+$recovery=$m.schema -ceq 'singularityvr-catalog-recovery-v1'
+if($recovery){
+    # Reviewed local 1.1.165 catalog recovery. The exact manifest binds 236
+    # missing assets and all eight pre-existing protected file hashes.
+    if($manifestHash -cne '2e33aad544082e9b9274c8840c35accdd002de936cbbf70fa3ab2159eeb2c1fb' -or
+       @($m.files).Count -ne 236 -or @($m.protected).Count -ne 8){
+        throw 'Unreviewed catalog recovery manifest'
+    }
+}
+if((!$recovery -and $m.schema -cne 'singularityvr-session-assets-delta-v1') -or @($m.files).Count -lt 1 -or
    -not $m.PSObject.Properties['protected'] -or @($m.protected).Count -lt 1){throw 'Unknown/empty session asset manifest'}
 $seen=@{}
 foreach($f in $m.files){
     $relative=[string]$f.path
-    if(-not (Test-SessionAssetPath $relative)){
+    if($recovery){
+        if($null -ne $f.before -or $relative -cnotmatch '^Binaries/(vr-assets|texture-override|texture-override-8K|texture-override-remaster)/' -or
+           $relative -match '\.(exe|dll|ini|ps1)$'){
+            throw "Recovery is restricted to missing data files: $relative"
+        }
+    }elseif(-not (Test-SessionAssetPath $relative)){
         throw "Target outside campaign delta: $relative"
     }
     if($seen.ContainsKey($relative.ToLowerInvariant())){throw 'Duplicate asset target'}

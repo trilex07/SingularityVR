@@ -42,15 +42,15 @@ inline const char* Name(GripGate g){
     default:return "accept";}
 }
 inline GripGate BackGripGate(bool edge,bool context,bool tracked,bool busy,bool available,
-                     hipknife::V hand,hipknife::V head,float yaw){
+                     hipknife::V hand,hipknife::V head,float yaw,bool leftHanded=false){
     if(!edge)return GripGate::NoEdge;if(!context)return GripGate::Context;
     if(!tracked)return GripGate::Tracking;if(busy)return GripGate::Busy;
     if(!available)return GripGate::Unavailable;
-    const auto z=bodyequipment::Layout{}.At(bodyequipment::Slot::Heavy,head,yaw);
+    const auto z=bodyequipment::Layout::For(leftHanded).At(bodyequipment::Slot::Heavy,head,yaw);
     return bodyequipment::Pick(hand,&z,1)==bodyequipment::Slot::Heavy?GripGate::Accept:GripGate::Outside;
 }
 inline bool BackGrip(bool edge,bool context,bool tracked,bool busy,bool available,
-                     hipknife::V hand,hipknife::V head,float yaw){
-    return BackGripGate(edge,context,tracked,busy,available,hand,head,yaw)==GripGate::Accept;
+                     hipknife::V hand,hipknife::V head,float yaw,bool leftHanded=false){
+    return BackGripGate(edge,context,tracked,busy,available,hand,head,yaw,leftHanded)==GripGate::Accept;
 }
 }

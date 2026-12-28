@@ -13,6 +13,10 @@ struct Layout {
     // anchors are provisional; never overwrite the accepted ammo/hip config.
     V grenade{.22f,-.12f,.18f},heavy{.18f,-.55f,.32f};
     float grenadeRadius=.18f,heavyRadius=.16f;
+    // Everything here is reached by the weapon hand and worn on its side.
+    static Layout For(bool leftHanded){
+        Layout l;if(leftHanded){l.grenade.x=-l.grenade.x;l.heavy.x=-l.heavy.x;}return l;
+    }
     Zone At(Slot slot,V head,float yaw)const{
         const hipknife::Q q{0,std::sin(yaw*.5f),0,std::cos(yaw*.5f)};
         const bool g=slot==Slot::Grenade;

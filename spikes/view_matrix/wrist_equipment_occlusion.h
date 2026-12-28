@@ -28,6 +28,13 @@ inline hipknife::V SurfacePoint(float x,float y,float z,float ox,float oy,float 
     // Keep the source-measured +X attachment; do not move behind the wrist.
     return inner?hipknife::V{ox+z,oy+x,oz-y}:hipknife::V{ox-z,oy-x,oz+y};
 }
+// The right wrist bind is the left one mirrored across the sagittal plane, so
+// the same authored attachment sits at the negated X. The caller reverses the
+// text columns; without that the glyphs would read as in a mirror.
+inline hipknife::V WornPoint(bool rightWrist,float x,float y,float z,float ox,float oy,float oz,bool inner){
+    const auto p=SurfacePoint(x,y,z,ox,oy,oz,inner);
+    return rightWrist?hipknife::V{-p.x,p.y,p.z}:p;
+}
 // A screen-mask quad needs the same projective W up to one common scale.
 // Refuse different world/foreground projection families instead of warping it.
 inline bool CompatibleW(const Projected* world,const Projected* foreground){

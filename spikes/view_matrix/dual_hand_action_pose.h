@@ -16,10 +16,17 @@ struct Key {
 };
 struct Context {
     bool enabled=false,dual=false,tracked=false,gameplay=false,nativeAnimation=false,
-         holstered=false,support=false,carrying=false,rightHanded=false;
+         holstered=false,support=false,carrying=false,supportedLayout=false,
+         supportContinuity=false,
+         holsterContinuity=false;
 };
 inline bool Eligible(const Context& c){return c.enabled&&c.dual&&c.tracked&&c.gameplay&&
-    !c.nativeAnimation&&!c.holstered&&!c.support&&!c.carrying&&c.rightHanded;}
+    !c.nativeAnimation&&(!c.holstered||c.holsterContinuity)&&(!c.support||c.supportContinuity)&&!c.carrying&&c.supportedLayout;}
+// Support owns the left target. Only the right correction continues across its
+// edge; never replace the authored/fore-end support target with a free wrist.
+// A holstered gun belongs to the hip. The TMD hand keeps its tracked pose.
+inline bool SideEligible(bool support,bool continuity,bool aim,bool holstered=false){
+    return !(holstered&&aim)&&(!support||!continuity||aim);}
 // A shared parent may carry the native component's uniform scale. Retain it;
 // singular/nonuniform/sheared poses are not eligible for this rigid correction.
 inline bool ReferenceWithScale(const Mat& current,const Mat& reference,Mat& out){
@@ -47,7 +54,7 @@ inline bool Correction(const Mat& bind,const float skin[3][4],const Mat& local,
     out=result;return true;
 }
 struct Frame {
-    Key key{};bool valid=false;Mat local{},left{},right{};
+    Key key{};bool valid=false;Mat local{},left{},right{},rightSourceWorld{},leftSourceWorld{};
     void Clear(){valid=false;}
     bool Capture(Key k,const Mat& sourceLocal,const Mat& leftBind,const float leftSkin[3][4],
                  const Mat& rightBind,const float rightSkin[3][4]){
@@ -57,9 +64,23 @@ struct Frame {
         if(!k.pawn||!k.weapon||!reference||
            !Correction(leftBind,leftSkin,sourceLocal,dualhandreference::Left,l)||
            !Correction(rightBind,rightSkin,sourceLocal,*reference,r))return false;
+        Mat sourceJoint;
+        if(!armbind::CurrentJoint(rightBind,rightSkin,sourceJoint))return false;
+        rightSourceWorld=Product(sourceJoint,sourceLocal);
+        if(!armbind::CurrentJoint(leftBind,leftSkin,sourceJoint))return false;
+        leftSourceWorld=Product(sourceJoint,sourceLocal);
         key=k;local=sourceLocal;left=l;right=r;valid=true;return true;
     }
     bool Current(Key k)const{return valid&&key==k;}
+    // EXACT wrist consumed by LocalDeltaPair when the right glove targets
+    // BuildGunC: sourceJoint * local * (actionCorrection * controllerRide).
+    // No animation/reference extrapolation and no second action correction.
+    bool RightWrist(Key k,const Mat& finalRide,Mat& out)const {
+        if(!Current(k)||!Affine(finalRide))return false;
+        const Mat result=Product(rightSourceWorld,finalRide);
+        if(!Affine(result))return false;
+        out=result;return true;
+    }
     bool SameLocal(const Mat& other)const{
         if(!Affine(other))return false;
         for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j)

@@ -51,12 +51,30 @@ try {
     # instrumentation define; it no longer decides whether /O2 is used.
     $optimization = '/O2 '
     if ($Performance) { $optimization += '/DPERFORMANCE_BUILD_1 ' }
+    $pinned = Join-Path $root.Path 'third_party\txrfg'
+    $txfgRoot = if ($env:TXFG_WIN32_DIR) { $env:TXFG_WIN32_DIR }
+                elseif (Test-Path "$pinned\include\txfg\txfg.h") { $pinned }
+                else { 'D:\projekty\txfg-x86-d5f6df8' }
+    if ($txfgRoot -eq $pinned) {
+        & cmake -S $pinned -B "$pinned\build-win32-md" -A Win32 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL -DTXFG_BUILD_TESTS=OFF -DTXFG_WITH_FFX=OFF
+        if ($LASTEXITCODE) { throw 'TXRFG Win32 configuration failed' }
+        & cmake --build "$pinned\build-win32-md" --config Release --target txfg --parallel 3
+        if ($LASTEXITCODE) { throw 'TXRFG Win32 build failed' }
+    }
+    $txfgLib = Join-Path $txfgRoot 'build-win32-md\Release\txfg.lib'
+    $txfgFlags = ''
+    $txfgLink = ''
+    if (Test-Path $txfgLib) {
+        $txfgFlags = "/DSINGULARITY_TXFG=1 /I`"$txfgRoot\include`" "
+        $txfgLink = " `"$txfgLib`" d3d11.lib"
+        Write-Host "SingularityVR: linking Win32 TXRFG from $txfgLib"
+    }
     # /Z7 keeps debug records in the object and avoids the shared vc140.pdb
     # writer, which is broken in some side-by-side VS installations (LNK1101).
-    $cmd = "`"$vcvars`" x86 && cl /nologo /LD /EHsc /W3 /Z7 /MD /std:c++17 " + $optimization +
+    $cmd = "`"$vcvars`" x86 && cl /nologo /LD /EHsc /W3 /Z7 /MD /std:c++17 " + $optimization + $txfgFlags +
            "/I`"$inc`" /I`"$mh\include`" " +
-           "/Fe:d3d9.dll d3d9.cpp polish_localization.cpp $mhSrc " +
-           "/link /DEBUG:NONE /MAP:d3d9.map /DEF:d3d9.def /LIBPATH:`"$libDir`" openxr_loader.lib dxgi.lib user32.lib shell32.lib windowscodecs.lib ole32.lib"
+           "/I. /Fe:d3d9.dll d3d9.cpp polish_localization.cpp dlss\dlss_client.cpp dlss\dlss_gpu.cpp $mhSrc " +
+           "/link /DEBUG:NONE /MAP:d3d9.map /DEF:d3d9.def /LIBPATH:`"$libDir`" openxr_loader.lib dxgi.lib user32.lib shell32.lib windowscodecs.lib ole32.lib$txfgLink"
     cmd /c $cmd
     if ($LASTEXITCODE -ne 0) { throw "build failed (exit $LASTEXITCODE)" }
 

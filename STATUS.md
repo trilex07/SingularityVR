@@ -1,3 +1,127 @@
+## 2026-12-25 left-handed mode in the simulator (xrsim, not PHYSICALLY_VERIFIED)
+
+Real game, both eyes inspected, options off and on. Off is unchanged. On: gun, menu ray, fire, hits, TMD, reload, wheel and
+SwapSticks follow the documented hands. The first run showed gloves in the pose of the other hand; mirrored_glove.h fixes it for
+the gun, the gauntlet, the two-handed hold and the carried magazine. Older open defect: after loading a save the world is a
+split mono picture until the first shot. Details and gaps: docs/handoffs/left-handed-20261225.md.
+
+## 2026-12-25 left-handed mode completed (L1_PASS)
+
+Input/LeftHanded (next start) and Input/SwapSticks (live) default to 0 and have VR Settings rows. One table,
+xr_binding_profiles.h, binds every control in both hand layouts on Touch and Index. The TMD buttons were blocked and
+health shared its button with pause in the old left-handed mode; both are fixed. Behaviour, limits, the simulator run and
+the headset checklist: docs/handoffs/left-handed-20261225.md.
+
+Checks on c4824711: x86 build; test-dual-weapon-tmd -SkipOled; shot-haptics, menu-holster-polish, frontend-menu-comfort,
+context-cursor and combined-session-profile fixtures; settings panel 9/9; compiled impulse and locker ABI checks on the
+new DLL. The gun-scale program passed when started directly; its script could not start the program from the current
+folder in this shell, on a051ee1e too. test-menu-polish.ps1 fails on the 72 percent menu scale and on the HUD gate text,
+identically on a051ee1e.
+On the GPU: OLED grading, wrist trace and wrist occlusion D3D9 fixtures pass. They test right-handed drawing only.
+No simulator, game or headset run. L2, L3 and L4 not run. No Steam Frame hardware result.
+
+## 2026-12-24 TXRFG after an OpenXR session restart (L1_PASS)
+
+STOPPING cleared the TXRFG binding and EnsureSwapchain does not reconfigure an unchanged size, so frame
+generation stayed off after the next READY. Close now frees resources and keeps the binding. A failed
+initialization is retried after a restart or a geometry change. The new restart case in test-txfg-d3d11-bridge
+fails on the old header and passes on the new one. 2026-12-25: repeated with MSVC x86 against TXRFG 5aab7a2.
+The partial swapchain fix (PR #91) is on this branch too and its fixture passes. L3 and L4 not run.
+
+## 2026-12-22 recovered Steam assets and diagnostic-only profile
+
+L1_PASS for guarded asset transactions and configuration checks. Local Steam
+installation verified. No Steam gameplay or headset result. No renderer build,
+publish step or change to the TXFG branch. The installed PE32 renderer still has
+SHA-256 AE2DADF78E8A51A9CC76FCEC45599A432C0E1EE7FBDD1E43A6A51131F071533E.
+
+The previous restore profile recorded absent assets for enabled controls. Four
+empty data folders were repopulated with 236 files verified against the signed
+1.1.165 catalog. The new missing-only recovery manifest has a fixed identity.
+The existing campaign allowlist is unchanged. The installation under Steam has
+52 vr-assets entries, 80 texture overrides, 66 8K entries and 38 remaster
+textures. Only Diagnostic/EquipmentWristTrace and Input/CenturionReloadProbe
+changed from 1 to 0. Keep manual reload, wrist HUD and quality settings intact.
+130 existing game files retained their hashes. Polish voice manifests are data,
+not a new native dubbing installation.
+
+The deployment was requested to persist. The private round trip and negative
+checks passed. The Steam restore point and receipt are in
+D:/projekty/singularity-restore-1222/rollback and the recovery report is
+D:/projekty/singularity-restore-1222/REPORT.md. Use that directory's Run.ps1
+-Action Check and Verify.py. Never replay a historical deployment over it.
+
+## 2026-12-12 Steam TXRFG and optional DLAA candidate
+
+L1_PASS and L2_PASS on c84dba8b with TXRFG 5aab7a2. Win32 release SHA-256
+AA382F23031233C31952A909F5B67720015CFC663B97D9357A8B0F3CEE226D97.
+Build spikes/view_matrix/build.ps1 against the Win32 MD library. Run
+test-txfg-d3d11-bridge and test-dlaa-area with the same x64 helper and
+NVIDIA runtime as PreSequelVR in svr_dlss next to the game proxy.
+The DLAA client is adapted from 73e44d5. Synthetic stereo submission and
+BGRA NGX checks passed at full size and 20, 42 and 60 percent.
+
+Optimization page controls are saved under DLAA. Both Enabled and
+Foveated default off. Motion is rotational, without game depth, object
+vectors or engine jitter. Check moving detail, menus, gaze and stereo
+stability in a separate game and headset run. L3 and L4 not run.
+
+## 2026-12-12 TXRFG stereo delivery
+
+L1_PASS and L2_PASS for the TXRFG branch based on d156eea1.
+Run `git submodule update --init third_party/txrfg` for the pinned
+5aab7a2 checkout. For an existing build check the cached external path
+or configure a new build tree. No player defaults or installed files changed.
+For an unusually long native pair, using the smoothed interval alone
+overstates velocity. Divide by the larger of measured and filtered times.
+Preserve existing admission limits, resets and damping on short frames.
+The x86 colour path keeps depth and neural repair off. It adds no waits.
+The default build script builds the initialized Win32 submodule with /MD.
+TXFG_WIN32_DIR remains an explicit override. Release DLL and D3D11 test
+built against the same pinned Win32 library. The synthetic runtime test
+submitted 100 native and 98 generated frames. No game or headset run.
+PE32 /O2 SHA-256 d949159a71e0e56bdebd018bc1a176dd234be70b29c83d1eb9193087fbfd4f72
+
+## 2026-11-28 — M11 TXRFG Win32 2x OpenXR Runtime Integration & Optimization UI (READY_FOR_PHYSICAL_ACCEPTANCE)
+
+- Completed TXRFG Win32 (`5804dc0`) OpenXR runtime integration (`spikes/view_matrix/txfg_xr_runtime.h`, `spikes/view_matrix/txfg_runtime_state.h`, `spikes/view_matrix/txfg_d3d11_bridge.h`, `spikes/view_matrix/d3d9.cpp`) adapted from PreSequelVR `0f992ed` to SingularityVR's dual-swapchain SBS/NIS architecture.
+- **Default OFF (`Recommended`)**: zero VRAM, zero GPU dispatches, bit-exact passthrough until enabled in the new **OPTIMIZATION (TXRFG)** VR Settings page (page 13, persisted to `%LOCALAPPDATA%\SingularityVR\txrfg-optimization.ini`, leaving `SingularityVR.ini` untouched).
+- **Depth/MV investigation**: UE3 D3D9Ex does not share `D24S8` depth to D3D11 or emit velocity/motion vectors; Depth/MV HSFG and M10 Neural Repair remain capability-gated OFF.
+- **Measured L1/L2 hardware GPU results (`test-txfg-d3d11-bridge.exe`, Win32 x86 D3D11)**:
+  - OpenXR 2x cadence + `XR_TIMEOUT_EXPIRED` compliance proof: `native=100 (45.2 fps)`, `synth=98 (44.3 fps)`, `total=89.5 fps`, `missed=2` (slot 1 warmup + slot 11 injected timeout), `sm=0x50`, `m12=0xE`.
+  - Full SingularityVR eye resolution (`2048x2160/eye`, incl. 4x GPU copies): `avg_gpu=0.78 ms`, `last_gpu=0.68 ms`, `avg_cpu_submit=0.70 ms`.
+- **MAIN Steam deployment**: `d3d9.dll` x86 PE32 `/O2` SHA-256 `AE2DADF78E8A51A9CC76FCEC45599A432C0E1EE7FBDD1E43A6A51131F071533E` deployed to Steam (`SingularityVR.ini` unchanged `F4E4F03D...`); preimage `B005699F...` backed up with `Rollback.ps1`. Physical headset acceptance PENDING.
+
+## 2026-11-28 — OpenXR swapchain allocation failure
+
+- Steam/xrsim PID 40240 hit D3D11 texture creation errors after an NVIDIA TDR. The session kept ticking without submitting images, and the render path retried creation every frame.
+- A failed allocation now clears both eyes and defers retries for 500 ms. The failure log records the OpenXR result and D3D11 device status. Successful stereo still uses the same preferred sRGB formats.
+- L1 PASS on x86. `tools/tests/test-xr-swapchain-failure.ps1` compiles the production functions against controlled runtime responses. It verifies a failure in either eye, incomplete image enumeration, cooldown, recovery and stable-size reuse. Recreation of a device lost to a driver reset remains open.
+
+## 2026-12-04 — Centurion first-pickup foreground census candidate
+
+- L1/L2 PASS. Indexed shadow and offscreen draws are excluded from the weapon/arms census.
+- Simulator pickup and reload hand appearance BLOCKED by the shared Borderlands 3 lab lease.
+- Evidence and the exact-profile replay are in [the Centurion handoff](docs/handoffs/centurion-first-pickup-20261204.md).
+
+## 2026-11-03 — Cinema bootstrap/caption correction, physical PENDING
+
+- One-shot 59171C58 capture succeeded. User sees captions only in RIGHT eye. Mono anchor bypassed stereo fitting; native-camera upload return bypassed the established caption witness.
+- Scoped corrections and executable source-prefix/geometry/pixel regressions PASS; physical confirmation remains pending. See docs/handoffs/cinema-bootstrap-captions-20261103.md.
+
+## 2026-11-03 — C84569BF weapon accepted; cinema frame still differs
+
+- Physical feedback: right gun attachment OK. Cinema right-eye border ends slightly earlier; previous common-FOV fit did not resolve it.
+- Exact session receipts show equal quad sizes/poses. New isolated cinema branch removes screen-frame binocular translation disparity while retaining stereo scene content.
+- Physical outcome PENDING. Active Steam session left untouched. Details: docs/handoffs/cinema-frame-disparity-20261103.md.
+
+## 2026-11-03 — 97F3D3FF promoted; exact current-wrist/cinema follow-up
+
+- User accepted previous improvement and authorized main; remote main fast-forwarded to 009d2d12.
+- New scoped branch uses the same current-frame wrist target as the independent glove instead of raw-controller extrapolation; common cinema sizing now fits both actual eye frusta.
+- Offline palette, stereo/D3D9Ex and OLED regressions PASS. Physical attachment/edge symmetry remains PENDING; accepted installed 97F3D3FF is preserved.
+- Details: docs/handoffs/tmd-rigid-attachment-cinema-eyes-20261103.md.
+
 ## 2026-11-03 — CB43F6DC accepted and promoted; residual TMD turning
 
 - User accepted the installed CB43F6DC candidate and explicitly authorized main promotion. Remote main fast-forwarded to 752efc07.
@@ -5535,3 +5659,4 @@ Toggle with **F6**.
 ## 2026-11-03 — Consolidated gravity/audio/movie/menu/cinema candidate
 
 Branch `fix/tmd-gravity-rifle-audio-crash`. L1 native AntiGrav arbitration, verified Valkyrie Vorbis header repair, imported memory-backed Polish movie routing, contextual pointer geometry and affine stereo captions: offline tests PASS; final /O2 artifact staged privately. See `docs/handoffs/gravity-rifle-movies-context-cinema-20261103.md` for evidence levels and hashes. Steam/game/HMD NOT RUN. Shorter cinema edge remains a physical acceptance dependency; no speculative per-eye crop applied. No merge/release.
+

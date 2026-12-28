@@ -4,11 +4,13 @@
 // Presentation/input ownership only. Never changes native HANDS state or powers.
 namespace dualtmd {
 inline bool Context(bool enabled, bool vr, bool gameplay, bool owned,
-                    bool nativeHands, bool menu, bool paused, bool rightHanded) {
-    return enabled && vr && gameplay && owned && !nativeHands && !menu && !paused && rightHanded;
+                    bool nativeHands, bool menu, bool paused, bool supportedLayout) {
+    return enabled && vr && gameplay && owned && !nativeHands && !menu && !paused && supportedLayout;
 }
-inline bool Weapon(bool nativeWeapon, bool context, bool equipped, int hands) {
-    return nativeWeapon || (context && equipped && hands == 1);
+inline bool Weapon(bool nativeWeapon, bool context, bool equipped, int hands, bool knownUnarmed) {
+    // During the intro, mPlayerHandsStatus can keep the cinematic weapon
+    // pose after Pawn.Weapon has already become null.
+    return !knownUnarmed && (nativeWeapon || (context && equipped && hands == 1));
 }
 inline bool MeleeWindow(bool context, bool knifeHeld) { return !context || knifeHeld; }
 
@@ -17,8 +19,10 @@ inline bool MeleeWindow(bool context, bool knifeHeld) { return !context || knife
 // behind/below the gun; using that inter-controller vector as barrel direction
 // folds the weapon toward the body. Keep the right controller's measured aim in
 // this one state. HANDS_WEAPON retains the accepted two-hand direction policy.
-inline bool UseSupportAimVector(bool twoHand, bool dualContext, int hands) {
-    return twoHand && !(dualContext && hands == 1);
+// A pistol is held with both hands side by side. The line between them points
+// across the barrel, so the second hand only steadies it.
+inline bool UseSupportAimVector(bool twoHand, bool dualContext, int hands, bool pistol = false) {
+    return twoHand && !pistol && !(dualContext && hands == 1);
 }
 
 // The native TMD mesh has three exact material sections. In dual presentation
@@ -36,6 +40,15 @@ inline bool IndependentTmdOwnsPose(bool dualContext, bool independentHands,
            NativeTmdSection(verts, first, triangles);
 }
 
+// The holster rule leaves arm-role draws on their native path so the hip pivot
+// cannot drag them. The raised TMD's own socket parts share those roles; they
+// belong to the off hand whether or not the gun is stored. The nine-vertex
+// Valkyrie part belongs to the gun and keeps the stored-weapon rule.
+inline bool HolsteredTmdPartRides(bool feature, bool raised, bool offHandValid,
+                                  unsigned verts) {
+    return feature && raised && offHandValid && verts != 0u && verts != 9u;
+}
+
 // The authored two-hand pair belongs to the weapon-hands animation. In
 // HANDS_TMD the same material-0 glove starts in the TMD pose instead; a rigid
 // copy of the gun-hand delta cannot put it on the weapon fore-end. The pistol
@@ -43,6 +56,12 @@ inline bool IndependentTmdOwnsPose(bool dualContext, bool independentHands,
 inline bool UseWeaponAuthoredPair(bool authored, bool dualContext,
                                   int hands, long gunVerts) {
     return authored && !(dualContext && hands == 1 && gunVerts != 5799);
+}
+
+// The raised-TMD gun is drawn from its last weapon-hands pose, advanced by the
+// raw controller (dual_tmd_weapon_pose.h). Its fore-end must use the same basis.
+inline bool ForeEndFollowsRawController(bool gunPose, bool dualContext, int hands) {
+    return gunPose && dualContext && hands == 1;
 }
 
 // The material-1 draw is the original 6527-face device plus 1177 arm faces.

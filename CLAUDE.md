@@ -1,5 +1,11 @@
 # Singularity VR mod — working notes for Claude
 
+## Open audit fixes: check before you edit or merge
+
+[docs/AUDIT-FIXES-20261224.md](docs/AUDIT-FIXES-20261224.md) lists audit fixes and open problems with their exact places in the code.
+Before you edit a listed file, merge a branch or prepare a release: read its row, carry the READY fixes along,
+and update the row in the same commit. Applies to every branch of this repository.
+
 `AGENTS.md` is the authoritative workflow. MAIN owns Steam deployment/integration testing; side agents work in isolated worktrees and never launch or deploy the Steam game (L1/L2 only). Headset testing below is physical PSVR2 acceptance only, separate from automatic tests — never mark headset-verified without an actual headset result.
 
 A VR mod for Singularity (2010, Unreal Engine 3, D3D9, x86), shipping as one `d3d9.dll` dropped

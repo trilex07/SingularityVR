@@ -7,11 +7,18 @@ $vc = Join-Path $vs 'VC/Auxiliary/Build/vcvarsall.bat'
 $out = Join-Path $root 'build/dual-tmd-tests'
 New-Item -ItemType Directory -Force $out | Out-Null
 $tests = @(
+    'spikes/view_matrix/tests/test-left-handed-layout.cpp',
+    'spikes/view_matrix/tests/test-mirrored-glove.cpp',
+    'spikes/view_matrix/tests/test-xr-binding-profiles.cpp',
+    'spikes/view_matrix/tests/test-tracked-grip-wrist.cpp',
+    'spikes/view_matrix/tests/test-tmd-visual-audit.cpp',
     'spikes/view_matrix/tests/test-tmd-gravity-grip.cpp',
     'spikes/view_matrix/tests/test-dual-weapon-tmd.cpp',
     'spikes/view_matrix/tests/test-support-grip-probe.cpp',
     'spikes/view_matrix/tests/test-dual-hand-pose-probe.cpp',
     'spikes/view_matrix/tests/test-dual-hand-action-pose.cpp',
+    'spikes/view_matrix/tests/test-tracked-support-continuity.cpp',
+    'spikes/view_matrix/tests/test-support-line.cpp',
     'spikes/view_matrix/tests/test-dual-tmd-weapon-pose.cpp',
     'spikes/view_matrix/tests/test-tmd-support-gauntlet.cpp',
     'spikes/view_matrix/tests/test-tmd-aim.cpp',

@@ -1,5 +1,50 @@
 # Engine notes — Singularity (UE3, x86, July 2010)
 
+## 2026-11-10 — USERFAIL D761: tracked caller removes absent native pitch
+
+The physical user reports TMD aftermath artifacts clearing on firearm fire,
+support hand not affecting aim, and head movement moving hands/rifle. These
+reports supersede earlier CPU-only acceptance assumptions for D761/ee6947.
+No global weapon-state reset is justified: existing native pawn Weapon observer
+keeps the equipped firearm while TMD is raised. Current archived user log shows
+HANDS_TMD->HANDS_WEAPON transitions near R2 and actual support acquisitions;
+it has no frame/pixel receipt proving the exact artifact-producing pass.
+
+Actual PID54060 original material-0 component samples (three recorded basis
+receipts, including frames1735 and7243) contain yaw but not native camera pitch.
+Camera pitch is respectively -5595 and2642 UE units, while component forward-Z
+is zero. ApplyDualActionC nevertheless removed full NativeView(yaw,pitch).
+The absent pitch was inverted into the wrist target, independently of the
+controller pose. The correction now removes only component yaw at this caller;
+the generic trackedgrip::Desired helper, source palettes, input, identity and
+existing default-OFF TrackedGripWrist gating are unchanged.
+
+Actual verbatim caller compiled with real bind/reference math: baseline24/24
+pitch invariance failures plus16 cross-sample yaw/target failures; corrected0/24
+and0 cross-sample failures.144 independent left/right position/orientation,
+component translation and OFF controls pass both. This is a proven caller
+contract/math defect, not a live/headset clearance of all reported behavior.
+Support aim has a separate producer/consumer issue under investigation; no
+support policy or native hands/inventory write is included in this build.
+
+## 2026-11-10 — tracked right wrist lost at support transition
+
+Fresh headset log PID54060 shows Impulse activation, HANDS_TMD, then actual
+support ACQUIRED with Valkyrie11387. C6/current D8DB profile enables
+DualHandActionPose and TrackedGripWrist. Existing dualaction::Eligible rejects
+support unconditionally; CaptureDualActionPose clears the current frame and
+ApplyDualActionC no longer supplies the tracked correction to BuildGunC or the
+right glove. This proves a source-path discontinuity, not the entire pixel cause.
+
+Isolated default-OFF Input/TrackedGripSupportContinuity requires the existing
+TrackedGripWrist opt-in. It admits the original same-frame source capture on
+support and applies its correction to the right side only. The left hand keeps
+the existing support target. Native animation/carry/holster/tracking/gameplay,
+render-thread and exact source/frame/identity gates remain. No radius, timing,
+input, engine hook, native ammo or shader classifier change. CPU RED5 -> GREEN0
+and exhaustive flag-OFF context controls are recorded in the handoff. No product
+DLL build/install/runtime or headset acceptance is claimed for this candidate.
+
 Reverse-engineering knowledge base. Every address below is a **file/preferred address** with
 image base `0x00400000`, derived from the **GOG** binary
 (`R:\GOG\Singularity\Binaries\Singularity.exe`), analysed in Ghidra 12.1.2.
@@ -908,3 +953,69 @@ machine before release.
   but debugging is much easier than it would be otherwise.
 - **`LARGE_ADDRESS_AWARE` is already set.** The LAA patch the reference project needed for its
   32-bit stereo memory budget is **not** required here.
+## 2026-11-10: actual support producer/consumer disconnect after TMD (CPU)
+
+Physical user FAIL on D761 overrides prior continuity fixtures. Continuity only
+kept the right wrist correction eligible; it did not pass left-hand aim through.
+`UseSupportAimVector` excludes HANDS_TMD, and, even in HANDS_WEAPON, the actual
+`ApplyDualActionC` tracked branch replaces the input C with primary-only Desired.
+Thus fixing only the input producer or only the render consumer is insufficient.
+
+New Input/TrackedSupportAim defaults OFF and requires existing tracked wrist,
+continuity, dual-action pose, actual support latch, valid two-hand poses and one
+of long-gun vertex identities 8297/11387/11389. It derives a shortest-rotation
+orientation from primary aim toward primary-to-support position, preserving
+primary twist, and supplies the SAME orientation to native aim decomposition and
+tracked Desired. Nonfinite/coincident/rear-facing rays retain primary aim. No
+latch/acquisition threshold, timer, button, native HANDS/Pawn.Weapon, palette or
+engine-call ownership changes. Pistol remains on the old close-support policy.
+
+Actual production dispatch + caller extracted verbatim, not rewritten fixture
+logic: 1161 checks, baseline8fa RED235 -> candidate GREEN0; removing producer
+repair RED79, removing consumer repair RED156. Includes independent primary
+rotation, head yaw/pitch, support displacement, roll, signs, OFF, invalid pose,
+release and native animation controls. Existing 542 continuity and 256-context
+power/button policy tests PASS. Head-only8fa is retained separately; its actual
+caller24 +144 controls still PASS. CPU math does not establish headset result.
+TMD artifacts clearing on firearm shot and broad sky cause remain OPEN; no
+blind native active-weapon reset or render-state reset is included.
+
+## 2026-11-10: exact Valkyrie attachment inherits TMD ride (CPU evidence)
+
+Installed-source ee6947 / user D761 archived log line5414 identifies the native
+Valkyrie attachment: stage1 kind1 part2 base0 min11378 vertices9 first38502
+triangles8, moved2, confirmed scene foreground. Existing DrawPart classifies
+this full range as Attachment; original cooked spec is 11387 vertices,
+12834 main triangles +8 attachment triangles, with a separate cog_gun palette.
+Earlier stage10 main-body receipt passed the existing complete native IB
+fingerprint. An older PID54060 log line3631 records the same attachment range.
+
+Existing RideTargetFor sends unknown first-person draws right1 -> left2 when
+native HANDS becomes TMD. Releasing the input without a native HANDS transition
+leaves the route left2; native HANDS_WEAPON restores right1. This explains an
+actual mod transform-owner transition without changing Pawn.Weapon or native
+render state. Archived groups seq2/400,401 and seq3/462,463 have nine vertices,
+eight triangles and moved2; their cached shaders sample SceneColorTexture.
+The full DIP receipt establishes native attachment identity independently of
+those cached shader identities. VB/declaration bytes and a corrupt/cleared
+same-scene firearm-shot draw pair were NOT captured; not all bad pixels are
+therefore attributed to this attachment.
+
+Default-OFF Render/TmdValkyrieAttachmentOwnerFix corrects only that exact full
+DIP range, already riding left2 in ordinary dual context, to gun1. It additionally
+requires the existing verified complete native IB AND the actual bound identical
+IB, primary pose/position, confirmed scene foreground, no native animation or
+holster. It preserves native weapon/HANDS/buttons and all shader/draw contents.
+Missing/failed/different IB preserves the prior route; returned COM refs release.
+
+Actual extracted production routing + DIP callsite fixture: 77 checks, baseline
+11 failures -> candidate0. Eight are actual captured-context TMD/release owner
+failures; three cover direct helper/COM expectations of the new helper. Removing
+the callsite alone restores eight failures. Negative controls cover every range
+field, primitive, other weapon, off/default, other owner, animation, holster,
+scene/shadow/foreground, tracking and buffer/query failures. Pixels/headset,
+full sky cause and native firearm-shot render-state reset remain NOTRUN/OPEN.
+
+## Raised TMD support, 2026-12-28
+In the raised device pose the dual gun uses raw controller motion. The fore-end target must use that same frame in both the independent hand and the device assembly. Keep BuildGunC for the normal weapon pose. Test with test-dual-weapon-tmd.ps1 and compare the raised Valkyrie and Kasimov before and after a support grip.
+Kasimov simulator v1 showed a detached supporting hand in HANDS_TMD. In this pose the authored idle wrist uses a different gun frame. Use the same fore-end path as the hardware while retaining the measured idle wrist for the normal gun pose.

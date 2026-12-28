@@ -6,17 +6,19 @@ using namespace centuriontracked;
 // Fit on original noTMD glove and native clip, not aim-space centimetre guesses.
 // fit_cylinder_palm.py: 1482 glove/1252 clip triangles, ZERO intersections.
 constexpr float Curl=.45f;
-inline Mat PalmMount(){auto m=Identity();m.m[3][0]=6.f;m.m[3][1]=-7.f;return m;}
+// Bone X points out of the palm on the left wrist and into it on the right one.
+inline Mat PalmMount(bool rightWrist=false){auto m=Identity();m.m[3][0]=rightWrist?-6.f:6.f;m.m[3][1]=-7.f;return m;}
 struct GripWitness {
     SocketWitness identity{};Mat desired{};
     bool Current(std::uint32_t p,std::uint32_t w,std::uint64_t id,std::uint64_t now)const{
         return identity.Current(p,w,id,now)&&armbind::Finite(desired);
     }
 };
-inline bool Grip(const Mat& wristBind,const float wrist[3][4],const Mat& chain,const Mat& tracking,Mat& out){
+inline bool Grip(const Mat& wristBind,const float wrist[3][4],const Mat& chain,const Mat& tracking,Mat& out,
+                 bool rightWrist=false){
     Mat skin,invTracking;
     if(!armbind::FromGpu(wrist,skin)||!Inverse(tracking,invTracking))return false;
-    const auto result=Product(Product(Product(Product(PalmMount(),wristBind),skin),chain),invTracking);
+    const auto result=Product(Product(Product(Product(PalmMount(rightWrist),wristBind),skin),chain),invTracking);
     if(!armbind::Finite(result))return false;out=result;return true;
 }
 inline bool MatchSize(const Mat& grip,const Mat& observed,Mat& out){

@@ -29,7 +29,8 @@ inline V Rotate(Q q,V v){
 inline V EyeLocal(V world,const Pose& eye){return Rotate({-eye.q.x,-eye.q.y,-eye.q.z,eye.q.w},world-eye.p);}
 inline float Length(V v){return std::sqrt(Dot(v,v));}
 struct Config {
-    // Tracking metres: left is literal physical left, never mirrored by AimHand.
+    // Tracking metres: left is literal physical left. The caller negates it when
+    // the knife hangs on the right hip (left-handed layout).
     float left=.25f,down=.50f,forward=.06f,radius=.28f;
     float minSpeed=1.35f,resetSpeed=.45f,minTravel=.11f;
     std::uint64_t pickupGraceMs=180,cooldownMs=450,pulseMs=120;
@@ -45,9 +46,10 @@ enum class Event {None,Picked,Sheathed,Reset,Swing};
 struct Frame {
     bool enabled=false,gameplay=false,focused=false,alive=false,nativeKnife=false;
     // MAIN round 14: post-TMD mode. TMD!=0 with intact impulse mapping.
-    // Pickup then restricted to physical right hand (h==1) with no weapon
-    // in hand; pre-TMD path (nativeKnife) unchanged.
+    // Pickup then restricted to the weapon hand (the TMD sits on the other)
+    // with no weapon in hand; pre-TMD path (nativeKnife) unchanged.
     bool hasTMD=false,noWeapon=false;
+    int weaponHand=1; // physical controller index; 1 = right-handed layout
     bool tracked[2]{},grip[2]{},free[2]{},trigger[2]{};
     Pose hand[2];V head;Pose hip;
     std::uint64_t nowMs=0;std::uint32_t pawn=0;
@@ -68,9 +70,9 @@ inline bool Context(const Frame& f){return f.enabled&&f.gameplay&&f.focused&&f.a
 inline Event Update(State& s,const Frame& f,const Config& c={}){
     const bool valid=Context(f)&&(!s.pawn||s.pawn==f.pawn);
     if(!valid){const bool had=s.held>=0;s={};s.pawn=f.pawn;return had?Event::Reset:Event::None;}
-    // Post-TMD (hasTMD without nativeKnife): a left-held knife from before
-    // the TMD arrived must not survive; right-hand-only from here.
-    if(f.hasTMD&&!f.nativeKnife&&s.held>=0&&s.held!=1){s={};s.pawn=f.pawn;return Event::Reset;}
+    // Post-TMD (hasTMD without nativeKnife): a knife held in the TMD hand
+    // from before it arrived must not survive; weapon-hand-only from here.
+    if(f.hasTMD&&!f.nativeKnife&&s.held>=0&&s.held!=f.weaponHand){s={};s.pawn=f.pawn;return Event::Reset;}
     s.pawn=f.pawn;
     bool edge[2]{};
     for(int h=0;h<2;++h){edge[h]=f.grip[h]&&!s.priorGrip[h];s.priorGrip[h]=f.grip[h];
@@ -82,7 +84,7 @@ inline Event Update(State& s,const Frame& f,const Config& c={}){
             const bool grab=edge[h]||(f.grip[h]&&s.edgeMs[h]&&f.nowMs>=s.edgeMs[h]&&
                 f.nowMs-s.edgeMs[h]<=c.grabWindowMs);
             if(grab&&f.free[h]&&f.tracked[h]&&Finite(f.hand[h].p)&&Valid(f.hand[h].q)&&
-            Length(f.hand[h].p-f.hip.p)<=c.radius&&(!postTMD||(h==1&&f.noWeapon))){
+            Length(f.hand[h].p-f.hip.p)<=c.radius&&(!postTMD||(h==f.weaponHand&&f.noWeapon))){
             s.held=h;s.edgeMs[0]=s.edgeMs[1]=0;
             s.pickedMs=f.nowMs;s.sampled=false;s.armed=false;s.pulseUntil=0;return Event::Picked;
         }}

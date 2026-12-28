@@ -64,6 +64,14 @@ int main(int argc,char** argv){
         const hipknife::V head{1,1.2f,-2};
         const auto at=bodyequipment::Layout{}.At(bodyequipment::Slot::Heavy,head,yaw).centre;
         assert(BackGrip(true,true,true,false,true,at,head,yaw));
+        // Left-handed: the same zone mirrored behind the left side, never both.
+        const auto mirrored=bodyequipment::Layout::For(true).At(bodyequipment::Slot::Heavy,head,yaw).centre;
+        const hipknife::Q inverse{0,-std::sin(yaw*.5f),0,std::cos(yaw*.5f)};
+        const auto r=hipknife::Rotate(inverse,at-head),l=hipknife::Rotate(inverse,mirrored-head);
+        assert(std::fabs(r.x+l.x)<1e-4f&&std::fabs(r.y-l.y)<1e-4f&&std::fabs(r.z-l.z)<1e-4f&&l.x<0);
+        assert(BackGrip(true,true,true,false,true,mirrored,head,yaw,true));
+        assert(!BackGrip(true,true,true,false,true,at,head,yaw,true));
+        assert(!BackGrip(true,true,true,false,true,mirrored,head,yaw));
         assert(BackGripGate(true,true,true,false,false,at,head,yaw)==GripGate::Unavailable);
         assert(BackGripGate(true,false,true,false,true,at,head,yaw)==GripGate::Context);
         assert(BackGripGate(true,true,false,false,true,at,head,yaw)==GripGate::Tracking);
