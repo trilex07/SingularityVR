@@ -121,7 +121,7 @@ int main(){
     {const Pose pose{{1,2,3},{0,std::sin(.4f),0,std::cos(.4f)}};const V v{.2f,-.1f,-.4f};
      CHECK(Length(EyeLocal(pose.p+Rotate(pose.q,v),pose)-v)<1e-5f);
      float m[4][4];CHECK(Projection(1,1,m));CHECK(m[2][3]==-1);CHECK(!Projection(0,1,m));}
-    {TriggerGate g;CHECK(g.Update(false,.7f)==.7f);CHECK(g.Update(true,.7f)==0);
+    {TriggerGate g;CHECK(g.Update(true,0.f)==0.f);CHECK(g.Update(false,.7f)==.7f);CHECK(g.Update(true,.7f)==0);
      CHECK(g.Update(false,.7f)==0);CHECK(g.Update(false,0)==0);CHECK(g.Update(false,.7f)==.7f);}
     // Left-handed: the belt point moves to the other hip and the hand that may
     // draw the knife with a TMD is the left one. Default Frame = right-handed.

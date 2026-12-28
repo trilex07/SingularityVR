@@ -27,6 +27,8 @@ static texbridge::Bind g_textureBridgeBind=nullptr;
 #include "arm_bind.h"
 #include "tmd_muzzle_socket.h"
 #include "arm_natural.h"
+#include "wrist_flex.h"
+#include "trigger_contact.h"
 #include "dual_hand_action_pose.h"
 #include "dual_tmd_weapon_pose.h"
 #include "support_grip.h"
@@ -736,7 +738,7 @@ volatile LONG g_rawTrigger = 0;
 volatile LONG g_rawAltTrigger = 0;
 // Raw OpenXR Impulse action, before intentional XInput LT/ADS suppression.
 volatile LONG g_rawImpulsePressed = 0;
-static volatile LONG g_rawAgePressed = 0; // diagnostic copy of the existing action sample
+static volatile LONG g_rawAgePressed = 0; // explicit TMD action takes priority over support
 
 // ---- ⚠️ run 155: reported STUCK TRIGGERS on a set-down controller ----
 //
@@ -2597,7 +2599,7 @@ LONG g_weaponWheelSlots = 4;
 // the offset-pulse path below is untouched). KatorgaHudEnabled gates visuals
 // only and is consumed by a later step; the asset root is shared.
 volatile LONG g_wwDirectSelect = 0;
-volatile LONG g_wwPickSource = 1;
+volatile LONG g_wwPickSource = 0;
 volatile LONG g_wwCatalogState = 0;   // 0 unloaded, 1 ready, -1 failed (logged once)
 volatile LONG g_wwTargetVerts = 0;
 volatile LONG g_wwExpecting = 0;
@@ -3898,6 +3900,8 @@ const float kMetresToUU = 52.5f;
 //
 // 100 is the original flat-game scale: 16 units per foot and 52.5 UU/m.
 // The shipped VR preference is 80%, while the panel/INI can restore 100 when needed.
+static LONG g_wristFlex=0;
+static LONG g_eyeHeightCm=0;
 volatile LONG g_worldScalePct = 80;     // ini [Render] WorldScalePct, and a DISPLAY panel row
 
 // ⭐ run 237: the TMD's anchor on the OFF hand. Declared HERE, well above BuildTmdC which uses them,
@@ -5451,6 +5455,17 @@ UINT g_srcW = 0, g_srcH = 0;
 D3DFORMAT g_srcFmt = D3DFMT_UNKNOWN;
 float g_headFovDeg = 0.0f;
 XrPosef g_eyePose[2]{};
+// The menu canvas and its ray share one LOCAL reference. Gameplay, stations
+// and movie frames continue using the live tracking poses.
+static bool g_fixedMenus=true;
+static int g_menuAnchorKind=0;
+static XrPosef g_menuEyes[2]{};
+static int FixedMenuKind(){
+    return !g_fixedMenus?0:Rd(g_panelOpen)?1:Rd(g_vrMenuClass)==2&&Rd(g_vrUiMenu)?2:0;
+}
+static bool MenuAnchored(){return g_menuAnchorKind&&g_menuAnchorKind==FixedMenuKind();}
+static const XrPosef& MenuEye(int e){return MenuAnchored()?g_menuEyes[e]:g_eyePose[e];}
+
 XrFovf  g_eyeFov[2]{};
 bool    g_haveEyes = false;
 static ULONGLONG g_gazeHeadSampleMs=0;
@@ -6888,10 +6903,11 @@ bool g_trigTouch[2] = { false, false };       // is a finger on this trigger
 bool g_trigTouchAvail[2] = { false, false };  // did the binding resolve THIS frame
 bool g_trigTouchEver[2] = { false, false };   // has it EVER resolved - one-way, see the run-180 note
 int  g_trigGateFrames = 0;                    // frames the gate has run, for the startup grace
-// How long the gate fails CLOSED while `trigger/touch` is still unknown. ~30 s at 120 fps, far past
+// Configured grace in active frames. A deliberate low-to-high squeeze can pass earlier.
+// The previous hardcoded 3600 frames extended far past
 // the 9 s worst case measured in run 180. Past it, an unresolved sensor is taken to mean the runtime
 // has none, and triggers pass through rather than being lost forever. See the run-180 note below.
-const int kTrigGateGrace = 3600;
+static int kTrigGateGrace = 120;
 int  g_trigVetoed[2] = { 0, 0 };              // frames this gate zeroed a nonzero value
 int  g_triggerGate = -1;                      // ini [Input] TriggerTouchGate, read on first use
 
@@ -8439,7 +8455,7 @@ enum { PR_ENABLEVR = 0, PR_CUTSCENEVIEW, PR_CINEMAMATTE, PR_AIMMETHOD, PR_MOVEDI
        PR_RELOAD_HINTS, PR_CLOSE,
        PR_GOTO_NIS, PR_NIS_SHARPEN, PR_NIS_STRENGTH,
        PR_OLED_PRESET,
-       PR_VEST, PR_HAPTICS, PR_HAPTIC_LEVEL, PR_GAZE_WHEEL, PR_GAZE_NIS, PR_STEREO_CINEMA,
+       PR_WRIST_FLEX, PR_WHEEL_PICK, PR_EYE_HEIGHT, PR_VEST, PR_HAPTICS, PR_HAPTIC_LEVEL, PR_GAZE_WHEEL, PR_GAZE_NIS, PR_STEREO_CINEMA,
        PR_GOTO_OPT, PR_TXFG_PROFILE, PR_TXFG_FRAMEGEN, PR_TXFG_CROSSGPU,
        PR_TXFG_BUDGET, PR_TXFG_STATUS, PR_TXFG_RESTORE, PR_DLAA, PR_DLAA_HIGH, PR_DLAA_FOCUS, PR_DLAA_AREA }; // append only
 
@@ -8562,9 +8578,9 @@ const char* kPageName[kPanelPages] = { "VR SETTINGS", "CONTROLLER", "COMFORT", "
 int g_panelPage = 0;
 int g_panelImageParent = 3;
 int g_panelOptParent = 0;
-const int kMinimalRoot[] = { PR_GOTO_CTRL, PR_NOTESIZE, PR_POLISH, PR_UINARRATOR,
+const int kMinimalRoot[] = { PR_GOTO_CTRL, PR_WORLDSCALE, PR_EYE_HEIGHT, PR_NOTESIZE, PR_POLISH, PR_UINARRATOR,
     PR_RELOAD_HINTS, PR_GOTO_NIS, PR_GOTO_OPT, PR_GOTO_TUTORIAL, PR_CLOSE };
-const int kMinimalControls[] = { PR_TURNMODE, PR_SNAPANGLE, PR_TURNSPEED, PR_MOVEDIR, PR_LASER,
+const int kMinimalControls[] = { PR_TURNMODE, PR_SNAPANGLE, PR_TURNSPEED, PR_MOVEDIR, PR_LASER, PR_WHEEL_PICK, PR_WRIST_FLEX,
     PR_SWAPSTICKS, PR_LEFTHAND, PR_RECENTERCHORD, PR_VEST, PR_BACK };
 inline int PanelCountForPage(int page) {
     if (g_vrSettingsMinimal && page == 0) return (int)_countof(kMinimalRoot);
@@ -8701,6 +8717,9 @@ void PanelSaveRow(int rowId, const char* path) {
         case PR_OLED_PRESET:
             _snprintf_s(v, sizeof(v), _TRUNCATE, "%d", (int)g_oledGrading.GetPreset());
             WritePrivateProfileStringA("OLED", "Preset", v, path); return;
+        case PR_WRIST_FLEX: WritePrivateProfileStringA("Input","WristFlex",Rd(g_wristFlex)?"1":"0",path);return;
+        case PR_WHEEL_PICK: WritePrivateProfileStringA("Input","WeaponWheelPickSource",Rd(g_wwPickSource)?"1":"0",path);return;
+        case PR_EYE_HEIGHT: _snprintf_s(v,sizeof(v),_TRUNCATE,"%ld",Rd(g_eyeHeightCm));WritePrivateProfileStringA("Render","EyeHeightOffsetCm",v,path);return;
         case PR_VEST: return;
         case PR_HAPTICS:
             _snprintf_s(v, sizeof(v), _TRUNCATE, "%ld", Rd(g_hapticsEnabled));
@@ -9100,6 +9119,9 @@ void PanelRowText(int row, char* out, size_t cap) {
                 Rd(g_nis.mode) == nis_upscale::kNISSharpen ? "SHARPEN" : "OFF"); break;
         case PR_NIS_STRENGTH:
             _snprintf_s(out, cap, _TRUNCATE, "NIS SHARPNESS  %ld%%", Rd(g_nis.sharpnessPct)); break;
+        case PR_WRIST_FLEX: _snprintf_s(out,cap,_TRUNCATE,"WRIST FLEX     %s",Rd(g_wristFlex)?"ON":"OFF");break;
+        case PR_WHEEL_PICK: _snprintf_s(out,cap,_TRUNCATE,"WEAPON WHEEL   %s",Rd(g_wwPickSource)?"MOTION":"STICK");break;
+        case PR_EYE_HEIGHT: _snprintf_s(out,cap,_TRUNCATE,"EYE HEIGHT     %+ld CM",Rd(g_eyeHeightCm));break;
         case PR_VEST: _snprintf_s(out,cap,_TRUNCATE,"BHAPTICS        %ls",trilex_vest::label()+10); break;
         case PR_HAPTICS:
             _snprintf_s(out, cap, _TRUNCATE, "HAPTICS         %s", Rd(g_hapticsEnabled) ? "ON" : "OFF"); break;
@@ -9651,6 +9673,9 @@ void PanelAdjust(int row, int dir) {
         case PR_HAPTICS:
             InterlockedExchange(&g_hapticsEnabled, Rd(g_hapticsEnabled) ? 0 : 1);
             ApplyHapticConfig(); break;
+        case PR_WRIST_FLEX: InterlockedExchange(&g_wristFlex,!Rd(g_wristFlex));break;
+        case PR_WHEEL_PICK: InterlockedExchange(&g_wwPickSource,!Rd(g_wwPickSource));break;
+        case PR_EYE_HEIGHT: InterlockedExchange(&g_eyeHeightCm,std::clamp<LONG>(Rd(g_eyeHeightCm)+dir*2,-40,40));break;
         case PR_VEST: trilex_vest::set((trilex_vest::get()+(dir>=0?1:4))%5); break;
         case PR_HAPTIC_LEVEL: {
             LONG lv = Rd(g_hapticLevel) + (dir >= 0 ? 1 : -1);
@@ -10737,7 +10762,7 @@ bool InitXRInput() {
             InterlockedExchange(&g_wwRound,
                 GetPrivateProfileIntA("Input", "WeaponWheelRound", 0, path) ? 1 : 0);
             InterlockedExchange(&g_wwPickSource,
-                GetPrivateProfileIntA("Input", "WeaponWheelPickSource", 1, path));
+                GetPrivateProfileIntA("Input", "WeaponWheelPickSource", 0, path));
             InterlockedExchange(&g_katorgaHud,
                 GetPrivateProfileIntA("Render", "KatorgaHudEnabled", 0, path) ? 1 : 0);
             {
@@ -11778,7 +11803,7 @@ void SyncXRInput(XrTime displayTime) {
     for(int i=0;i<kPadButtonCount;++i)sampledButtons[i]=getBool(g_padButtons[i].action);
     InterlockedExchange(&g_rawImpulsePressed,
         g_impulseBtnIdx>=0&&g_impulseBtnIdx<kPadButtonCount&&sampledButtons[g_impulseBtnIdx]?1:0);
-    if(Rd(g_dualHandPoseProbe)||g_tmdBeamAgeProbe)InterlockedExchange(&g_rawAgePressed,
+    InterlockedExchange(&g_rawAgePressed,
         g_ageBtnIdx>=0&&g_ageBtnIdx<kPadButtonCount&&sampledButtons[g_ageBtnIdx]?1:0);
     // Opt-in physical Sense layout. Keep the XR actions and native menu
     // select/back bindings intact. No extra polls and no hidden INI rewrites.
@@ -11948,7 +11973,14 @@ void SyncXRInput(XrTime displayTime) {
             }
         }
     }
-    const bool supportGrip=rawSupportGrip&&!g_tmdGravityLatch.power&&!hipknife::Reserves(g_hipKnifeState,OffHand())&&
+    // An explicit Age press frees the device hand. Do not silently reacquire
+    // support or launch gravity until the physical grip is released.
+    static bool ageOwnsGrip=false;
+    const bool ageHeld=Rd(g_rawAgePressed)!=0;
+    if(!rawSupportGrip||!DualWeaponTmdContext())ageOwnsGrip=false;
+    else if(ageHeld&&DualWeaponTmdContext()&&!g_nextOwnsGrip&&!g_centurionOwnsGrip)
+        ageOwnsGrip=true;
+    const bool supportGrip=rawSupportGrip&&!ageOwnsGrip&&!g_tmdGravityLatch.power&&!hipknife::Reserves(g_hipKnifeState,OffHand())&&
         !((g_nextOwnsGrip||g_centurionOwnsGrip||(g_centurionReload&&g_centurionConfig.cylinderGestures&&
             centurionreload::Active(g_centurionState.phase))));
     static bool priorSupportGrip=false;
@@ -12203,7 +12235,7 @@ void SyncXRInput(XrTime displayTime) {
         const float dz = (g_handLastPos[AimHand()].z - g_headPosXR[2]) - g_wwHandAnchor.z;
         handSector = wheel_layout::HandSector(dx, dy, dz, eye, (int)g_weaponWheelSlots);
     }
-    if(Rd(g_gazeEnabled)&&Rd(g_gazeWheel)&&g_weaponWheelState.open){
+    if(handPick&&Rd(g_gazeEnabled)&&Rd(g_gazeWheel)&&g_weaponWheelState.open){
         const LONG stamp=Rd(g_gazeWheelTime),sector=Rd(g_gazeWheelSector);
         if((DWORD)(GetTickCount()-(DWORD)stamp)<=100 && sector>=0)handSector=(int)sector;
     }
@@ -12214,8 +12246,8 @@ void SyncXRInput(XrTime displayTime) {
     if(r3Held&&!g_weaponWheelState.priorR3)NativeOwnedInventory::Refresh();
     const weaponwheel::Event wheelEvent = weaponwheel::Update(
         g_weaponWheelState, r3Held, l3Held, (wheelHasWeapon && (!uiMenu || stationWheel) && feedGame && !Rd(g_gamePaused)),
-        WeaponPresentationInHands(), Rd(g_weaponHolstered), g_leftHanded?wheelStickX:tx,
-        (g_weaponWheelObserved&&!Rd(g_forceDesktopAutomation))?-(g_leftHanded?wheelStickY:ty):(g_leftHanded?wheelStickY:ty),
+        WeaponPresentationInHands(), Rd(g_weaponHolstered), desktopAutomationR3?tx:wheelStickX,
+        (g_weaponWheelObserved&&!Rd(g_forceDesktopAutomation))?-(desktopAutomationR3?ty:wheelStickY):(desktopAutomationR3?ty:wheelStickY),
         (int)g_weaponWheelSlots, handSector);
     if (wheelEvent == weaponwheel::Event::Open) {
         InterlockedExchange(&g_gazeWheelSector,-2);InterlockedExchange(&g_gazeWheelTime,0);
@@ -12334,7 +12366,7 @@ void SyncXRInput(XrTime displayTime) {
         !Rd(g_panelOpen)&&!CutsceneNativeCameraArmed()&&g_xrSessionState==XR_SESSION_STATE_FOCUSED&&
         !Rd(g_weaponWheelOpen)&&!r3Held&&!r3Released&&Rd(g_haveTMD)==1&&
         g_handPoseValid[OffHand()]&&g_handPositionValid[OffHand()];
-    const bool gravityReserved=supportActive||g_supportLatch.Latched()||
+    const bool gravityReserved=ageOwnsGrip||supportActive||g_supportLatch.Latched()||
         g_nextOwnsGrip||g_nextBlockFire||g_centurionOwnsGrip||
         (g_centurionReload&&centurionreload::Active(g_centurionState.phase))||
         hipknife::Reserves(g_hipKnifeState,OffHand());
@@ -12754,6 +12786,7 @@ void SyncXRInput(XrTime displayTime) {
     // Recorded per hand rather than going through getFloat, so the value the RUNTIME reported and
     // the value we chose to act on are both on the record. Those two differ exactly when isActive
     // is false, which is the case the stuck-trigger report has to be separated from.
+    bool activeTrigger[2]{};
     auto getTrigger = [&](XrAction a, int hand) -> float {
         XrActionStateGetInfo gi{ XR_TYPE_ACTION_STATE_GET_INFO };
         gi.action = a;
@@ -12770,6 +12803,7 @@ void SyncXRInput(XrTime displayTime) {
         if (st.currentState < g_trigMin[hand]) g_trigMin[hand] = st.currentState;
         if (st.currentState > g_trigMax[hand]) g_trigMax[hand] = st.currentState;
         if (!st.isActive) { ++g_trigInactiveFrames[hand]; return 0.0f; }
+        activeTrigger[hand]=true;
         return st.currentState;
     };
     // ---- ⚠️ run 173: these indices are PHYSICAL HANDS and must follow the mirror ----
@@ -12830,6 +12864,7 @@ void SyncXRInput(XrTime displayTime) {
     // has EVER been seen, a later dropout is a dropout, not a missing feature.
     if (g_triggerGate < 0) {
         char path[MAX_PATH]{};
+        if(IniPath(path))kTrigGateGrace=std::clamp((int)GetPrivateProfileIntA("Input","TriggerTouchGateGraceFrames",120,path),0,3600);
         g_triggerGate = IniPath(path)
                       ? (GetPrivateProfileIntA("Input", "TriggerTouchGate", 1, path) ? 1 : 0) : 1;
     }
@@ -12867,9 +12902,12 @@ void SyncXRInput(XrTime displayTime) {
             // Veto when the sensor says no finger, OR when it has never resolved for this hand and
             // we are still inside the grace window. Outside the window an unresolved sensor means
             // the runtime does not have one, and the value passes through as it always did.
-            auto blocked = [](int hand) {
-                if (g_trigTouchAvail[hand]) { g_trigTouchEver[hand] = true; return !g_trigTouch[hand]; }
-                return !g_trigTouchEver[hand] && g_trigGateFrames < kTrigGateGrace;
+            static triggercontact::State contact[2];
+            auto blocked = [&](int hand) {
+                if(g_trigTouchAvail[hand])g_trigTouchEver[hand]=true;
+                return contact[hand].Block(hand==fireHand?rt:lt,activeTrigger[hand],
+                    g_trigTouchAvail[hand],g_trigTouch[hand],
+                    !g_trigTouchEver[hand]&&g_trigGateFrames<kTrigGateGrace);
             };
             if (blocked(altHand)  && lt > 0.0f) { ++g_trigVetoed[altHand];  lt = 0.0f; }
             if (blocked(fireHand) && rt > 0.0f) { ++g_trigVetoed[fireHand]; rt = 0.0f; }
@@ -13073,7 +13111,7 @@ void SyncXRInput(XrTime displayTime) {
         mx = 0.0f; my = 0.0f; lookX = 0.0f;
         g_padTurnAccum = 0; g_smoothTurnRem = 0.0f;
     }
-    if (handedness::WheelOwnsMove(g_leftHanded!=0, Rd(g_swapSticks)!=0, Rd(g_weaponWheelOpen)!=0))
+    if (handedness::WheelOwnsMove(g_leftHanded!=0, Rd(g_swapSticks)!=0, Rd(g_weaponWheelOpen)!=0||r3Released))
         mx = my = 0.0f;
     if (feedGame) {
         InterlockedExchange(&g_padBtns, diagMode == 4 ? (packedBtns & ~0xffffL) : packedBtns);
@@ -13285,6 +13323,13 @@ void UpdateFromHeadset(IDirect3DDevice9* gameDev) {
         if (g_hotPathSampler.active())
             InterlockedExchange64(&g_hotHmdPoseFrame, static_cast<LONG64>(g_hotPathSampler.frame_token()));
         for (uint32_t i = 0; i < n && i < 2; ++i) { g_eyePose[i] = views[i].pose; g_eyeFov[i] = views[i].fov; }
+        const int menuKind=FixedMenuKind();
+        if(!menuKind||n<2||!(vs.viewStateFlags&XR_VIEW_STATE_POSITION_VALID_BIT)||g_xrSessionState!=XR_SESSION_STATE_FOCUSED)g_menuAnchorKind=0;
+        else if(g_menuAnchorKind!=menuKind){
+            for(int e=0;e<2;++e)g_menuEyes[e]=g_eyePose[e];
+            g_menuAnchorKind=menuKind;
+            Log("menu LOCAL anchor kind=%d head=%.3f %.3f %.3f",menuKind,g_menuEyes[0].position.x,g_menuEyes[0].position.y,g_menuEyes[0].position.z);
+        }
         g_haveEyes = (n >= 2);
         g_eyePositionsValid=g_haveEyes && (vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT)!=0;
         if(g_haveEyes)g_gazeHeadSampleMs=GetTickCount64();
@@ -13299,6 +13344,7 @@ void UpdateFromHeadset(IDirect3DDevice9* gameDev) {
         // OpenXR is Y-up with forward at -Z, so roll is the rotation about Z.
         float rollRad = headAngles.rollZ;
         if (InterlockedExchange(&g_recenterRequested, 0)) {
+            g_menuAnchorKind=0;
             if (g_hotPathSampler.active()) InterlockedIncrement64(&g_hotRecenterGeneration);
             // Re-enter the existing centre acquisition below.  It updates the one shared XR
             // stage reference used by HMD translation, both hands and the eye projection; the pawn
@@ -13518,7 +13564,7 @@ void UpdateFromHeadset(IDirect3DDevice9* gameDev) {
                 {ox, oy, oz}, g_centreYaw, baseYawRad, MetresToUU());
             g_hmdOffset[0] = hmdUU.x;
             g_hmdOffset[1] = hmdUU.y;
-            g_hmdOffset[2] = hmdUU.z;
+            g_hmdOffset[2] = hmdUU.z + (InGameplay()?Rd(g_eyeHeightCm)*.01f*MetresToUU():0.f);
 
             // ---- ⭐ run 175: is the 6-DOF offset being COMPUTED, or just not applied? ----
             //
@@ -14097,7 +14143,7 @@ void UpdateFromHeadset(IDirect3DDevice9* gameDev) {
     const int64_t diagBridge = g_diagEnabled ? DiagQpc() : 0;
     const bool isVideoFlat = (g_sceneMode.Current() == vrscene::Mode::VideoFlat);
     if(g_cinemaReferenceChangeTime && fs.predictedDisplayTime>=g_cinemaReferenceChangeTime) {
-        g_cinemaWorldAnchor.Reset();g_cinemaReferenceChangeTime=0;
+        g_cinemaWorldAnchor.Reset();g_cinemaReferenceChangeTime=0;g_menuAnchorKind=0;
     }
     const bool captureRequested = fs.shouldRender && g_haveEyes && gameDev;
     if (captureRequested) g_menuSubmitDiag.captureAttempts++;
@@ -14462,6 +14508,24 @@ void UpdateFromHeadset(IDirect3DDevice9* gameDev) {
                             }
                             static bool said=false;if(!said){said=true;Log("cinema stereo: LOCAL LEFT/RIGHT zero-disparity frame, distinct scene-eye rects; physical acceptance pending");}
                         }
+                    }
+                    if(MenuAnchored()&&!cinemaQuadSubmitted&&g_targetTanX>0&&g_targetTanY>0){
+                        const float distance=std::clamp((g_menuAnchorKind==1?Rd(g_vrMenuDistanceMm):Rd(g_frontMenuDistanceMm))*.001f,.5f,4.f);
+                        const auto& left=g_menuEyes[0]; const auto& right=g_menuEyes[1];
+                        const auto forward=WwRotate(left.orientation,{0,0,-1});
+                        const XrVector3f centre{(left.position.x+right.position.x)*.5f,(left.position.y+right.position.y)*.5f,(left.position.z+right.position.z)*.5f};
+                        for(int e=0;e<2;++e){
+                            auto& q=stereoQuads[e];q.space=g_xrSpace;
+                            q.eyeVisibility=e?XR_EYE_VISIBILITY_RIGHT:XR_EYE_VISIBILITY_LEFT;
+                            // Flat settings are identical for both eyes. Native menus already contain disparity.
+                            const auto& origin=g_menuAnchorKind==1?centre:g_menuEyes[e].position;
+                            q.pose={left.orientation,{origin.x+forward.x*distance,origin.y+forward.y*distance,origin.z+forward.z*distance}};
+                            q.size={2*distance*g_targetTanX,2*distance*g_targetTanY};
+                            q.subImage=projViews[e].subImage;
+                            layers[e]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
+                        }
+                        layerCount=2;cinemaQuadSubmitted=true;
+                        static int notes=0;if(notes!=g_menuAnchorKind){notes=g_menuAnchorKind;Log("menu LOCAL quad kind=%d width=%.3f distance=%.3f",g_menuAnchorKind,stereoQuads[0].size.width,distance);}
                     }
                     NoteMenuLayerSubmitted(frame, monoCrop);
                     if (++g_framesSubmitted == 1) Log("*** FIRST FRAME SUBMITTED TO THE HEADSET ***");
@@ -19481,6 +19545,14 @@ static int PrepareIndependentLeft(IDirect3DDevice9* dev, UINT verts, UINT first,
         MirrorLeftHandedGloves(changed,saved,sectionMap,slots,local,base,livePrimary,liveOff,leftTarget,
             tmdGloves,correctedNoTmd&&(wristAnchor||supportGrip)&&weaponLive&&supportGunVerts!=0,weaponLive&&supportGunVerts!=0,
             supportGrip,nativeCarry,handValid);
+    if(Rd(g_wristFlex)&&rigidGloves&&(tmdGloves||correctedNoTmd)&&!supportGrip&&!nativeCarry&&!nativeOffKnife&&!g_leftHanded){
+        for(int side=0;side<2;++side)if(handValid[side]){
+            const float roll=Rd(side?g_handDevRollUU:g_offHandDevRollUU)*(6.2831853f/65536.f);
+            if(fabsf(roll)>.001f&&wristflex::Apply(reinterpret_cast<float (*)[3][4]>(changed),sectionMap,slots,tmdGloves,side,roll)){
+                static unsigned noted=0;if(noted++<6)Log("wrist flex: side=%d roll=%.3f slots=%d",side,roll,slots);
+            }
+        }
+    }
     // Hands-only mode keeps the glove section on the controller deltas above
     // and hides the long forearm draw. Elbow IK would rewrite those bones, so
     // it does not run in this mode even if ArmIKMode is left on.
@@ -38581,6 +38653,7 @@ void LoadIniSettings() {
     Log("ini: CutsceneWorldScreen=%ld distance=%ldmm (LOCAL anchored quad, default OFF)",
         Rd(g_cutsceneWorldScreen),Rd(g_cutsceneScreenDistanceMm));
     g_cinemaEyeAudit=GetPrivateProfileIntA("Diagnostic","CinemaEyeAudit",0,path)!=0;
+    g_fixedMenus=GetPrivateProfileIntA("Render","FixedVrMenus",1,path)!=0;
     g_menuWorldScreen=GetPrivateProfileIntA("Render","MenuWorldScreen",0,path)?1:0;
     g_nativeMenuTargetSizeFix=GetPrivateProfileIntA("Render","NativeMenuTargetSizeFix",0,path)?1:0;
     Log("ini: MenuWorldScreen=%ld (anchored cinema screen for main menu, default OFF)", Rd(g_menuWorldScreen));
@@ -39313,6 +39386,7 @@ void LoadIniSettings() {
     InterlockedExchange(&g_dualWeaponTmdRightWrist,GetPrivateProfileIntA("Input","DualWeaponTmdRightWrist",0,path)!=0);
     InterlockedExchange(&g_dualHandActionPose,GetPrivateProfileIntA("Input","DualHandActionPose",0,path)!=0);
     Log("ini: DualHandActionPose=%ld (default OFF; original material0 wrist parent, render only)",Rd(g_dualHandActionPose));
+    g_wristFlex=GetPrivateProfileIntA("Input","WristFlex",0,path)!=0;
     g_trackedGripWrist=GetPrivateProfileIntA("Input","TrackedGripWrist",0,path)!=0;
     g_preferAimPose = GetPrivateProfileIntA("Input", "PreferAimPose", 0, path) != 0;
     g_alignFreeHands = GetPrivateProfileIntA("Render", "AlignFreeHands", 0, path) != 0;
@@ -39582,6 +39656,7 @@ void LoadIniSettings() {
         g_gunHeadOffset ? "the gun is anchored to YOUR head, so leaning and recentring do not move it"
                         : "off - the gun is anchored to the engine's eye and will shift as you lean");
 
+    g_eyeHeightCm=std::clamp((int)GetPrivateProfileIntA("Render","EyeHeightOffsetCm",0,path),-40,40);
     LONG wsp = GetPrivateProfileIntA("Render", "WorldScalePct", 80, path);
     if (wsp < 50)  wsp = 50;
     if (wsp > 200) wsp = 200;

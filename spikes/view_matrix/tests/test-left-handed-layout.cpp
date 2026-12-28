@@ -33,7 +33,7 @@ int main(){
     assert(handedness::Motor(false,0,3,7)==3&&handedness::Motor(false,1,3,7)==7);
     assert(handedness::Motor(true,0,3,7)==7&&handedness::Motor(true,1,3,7)==3);
     for(bool swap:{false,true})for(bool open:{false,true}){
-        assert(!handedness::WheelOwnsMove(false,swap,open)); // right-handed walking is never touched
+        assert(handedness::WheelOwnsMove(false,swap,open)==(open&&swap));
         assert(handedness::WheelOwnsMove(true,swap,open)==(open&&!swap));
     }
     for(bool left:{false,true}){
