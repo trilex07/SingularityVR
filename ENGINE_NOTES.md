@@ -1015,3 +1015,6 @@ the callsite alone restores eight failures. Negative controls cover every range
 field, primitive, other weapon, off/default, other owner, animation, holster,
 scene/shadow/foreground, tracking and buffer/query failures. Pixels/headset,
 full sky cause and native firearm-shot render-state reset remain NOTRUN/OPEN.
+
+## Raised TMD support, 2026-12-28
+In the raised device pose the dual gun uses raw controller motion. The fore-end target must use that same frame in both the independent hand and the device assembly. Keep BuildGunC for the normal weapon pose. Test with test-dual-weapon-tmd.ps1 and compare the raised Valkyrie and Kasimov before and after a support grip.

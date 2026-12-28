@@ -18651,6 +18651,14 @@ static bool AuthoredSupportPair(long gun) {
 }
 // The native pair is a right hand on the gun and a left one in support. Left-handed
 // play consumes it only through its mirror image, see MirrorLeftHandedGloves.
+// The fore-end point rides the transform that places the DRAWN gun. While the TMD
+// is raised g_dualTmdGunPose advances the gun by the raw controller, not by the
+// tracked-wrist correction in BuildGunC; mixing them threw the TMD hand off the gun.
+static void BuildSupportWeaponC(float C[4][4]) {
+    if(dualtmd::ForeEndFollowsRawController(Rd(g_dualWeaponTmdGunPose)!=0,DualWeaponTmdContext(),(int)Rd(g_handsStatus)))
+        BuildLiveControllerC(C,true,false);
+    else BuildGunC(C);
+}
 static bool AuthoredLeftSupport(long gun) {return !g_leftHanded && AuthoredSupportPair(gun);}
 static void BuildTmdAssemblyC(float C[4][4]) {
     BuildLiveControllerC(C,false);
@@ -18658,7 +18666,7 @@ static void BuildTmdAssemblyC(float C[4][4]) {
     float primary[4][4],off[4][4],weapon[4][4]{};
     BuildLiveControllerC(primary,true);BuildLiveControllerC(off,false);
     const long gun=Rd(g_gunVerts);const bool authored=AuthoredLeftSupport(gun);
-    if(!authored)BuildGunC(weapon);
+    if(!authored)BuildSupportWeaponC(weapon);
     if(SeekerSupportActive()) {
         if(g_seekerSupportFrame.valid&&g_seekerSupportFrame.frame==(uint32_t)Rd(g_sceneModeFrame)&&
            g_seekerSupportFrame.pawn==(uint32_t)g_playerPawn&&g_seekerSupportFrame.weapon==(uint32_t)Rd(g_weaponObj))
@@ -19347,7 +19355,7 @@ static int PrepareIndependentLeft(IDirect3DDevice9* dev, UINT verts, UINT first,
                 Log("support grip pose: authored-pair gun=%ld leftDelta=primary"
                     " (bind l_hand_IK is rest, not a grip point)", supportGunVerts);
         } else {
-            BuildGunC(weaponC);
+            BuildSupportWeaponC(weaponC);
             if (tmdsupport::Target(offWeapon,primary,off,weaponC,true,false,supportGunVerts)) {
                 leftTarget = offWeapon;
                 weaponDeltaUsed = true;

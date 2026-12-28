@@ -137,3 +137,4 @@ spikes/view_matrix/build.ps1:67  if (Test-Path $txfgLib) {
 
 - Change: Fail when txfg.lib is missing, unless an explicit switch is given. Remove the fallback path.
 - Done when: A build without the library exits with an error.
+2026-12-28 support change in d3d9.cpp only affects the fore-end transform. SV-01 stays fixed. XR lifecycle items unchanged.

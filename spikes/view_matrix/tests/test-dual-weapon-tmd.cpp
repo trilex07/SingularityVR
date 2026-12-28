@@ -24,6 +24,8 @@ int main(){
     assert(UseSupportAimVector(true,false,1)); // existing non-dual policy unchanged
     assert(!UseSupportAimVector(false,true,2));
     assert(HolsteredTmdPartRides(true,true,true,729));
+    assert(ForeEndFollowsRawController(true,true,1)&&!ForeEndFollowsRawController(true,true,2));
+    assert(!ForeEndFollowsRawController(false,true,1)&&!ForeEndFollowsRawController(true,false,1));
     assert(!HolsteredTmdPartRides(true,true,true,9)); // stored Valkyrie part stays with the gun rule
     assert(!HolsteredTmdPartRides(false,true,true,729)&&!HolsteredTmdPartRides(true,false,true,729)&&!HolsteredTmdPartRides(true,true,false,729));
     // Reproduce the integration collision: a TMD material may be submitted

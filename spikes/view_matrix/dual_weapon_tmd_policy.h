@@ -58,6 +58,12 @@ inline bool UseWeaponAuthoredPair(bool authored, bool dualContext,
     return authored && !(dualContext && hands == 1 && gunVerts != 5799);
 }
 
+// The raised-TMD gun is drawn from its last weapon-hands pose, advanced by the
+// raw controller (dual_tmd_weapon_pose.h). Its fore-end must use the same basis.
+inline bool ForeEndFollowsRawController(bool gunPose, bool dualContext, int hands) {
+    return gunPose && dualContext && hands == 1;
+}
+
 // The material-1 draw is the original 6527-face device plus 1177 arm faces.
 // A missed foreground latch must not submit all 7704 faces in focused dual
 // gameplay merely because the replacement/palette route was unavailable.
