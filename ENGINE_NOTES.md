@@ -1018,3 +1018,4 @@ full sky cause and native firearm-shot render-state reset remain NOTRUN/OPEN.
 
 ## Raised TMD support, 2026-12-28
 In the raised device pose the dual gun uses raw controller motion. The fore-end target must use that same frame in both the independent hand and the device assembly. Keep BuildGunC for the normal weapon pose. Test with test-dual-weapon-tmd.ps1 and compare the raised Valkyrie and Kasimov before and after a support grip.
+Kasimov simulator v1 showed a detached supporting hand in HANDS_TMD. In this pose the authored idle wrist uses a different gun frame. Use the same fore-end path as the hardware while retaining the measured idle wrist for the normal gun pose.

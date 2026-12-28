@@ -19310,7 +19310,8 @@ static int PrepareIndependentLeft(IDirect3DDevice9* dev, UINT verts, UINT first,
     const float (*leftTarget)[4] = off;
     if (supportGrip) {
         const bool authoredPairAvailable = AuthoredLeftSupport(supportGunVerts);
-        if (SeekerSupportActive() || (supportGunVerts==11389 && g_kasimovAuthoredGrip)) {
+        if (SeekerSupportActive() || (supportGunVerts==11389 && g_kasimovAuthoredGrip &&
+            !dualtmd::ForeEndFollowsRawController(Rd(g_dualWeaponTmdGunPose)!=0,DualWeaponTmdContext(),(int)Rd(g_handsStatus)))) {
             const bool kasimov=supportGunVerts==11389;
             seekergeometry::Witness witness;
             if(TryAcquireSRWLockShared(&g_nextVisualLock)) {
