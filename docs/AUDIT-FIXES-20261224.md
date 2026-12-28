@@ -140,3 +140,4 @@ spikes/view_matrix/build.ps1:67  if (Test-Path $txfgLib) {
 2026-12-28 support change in d3d9.cpp only affects the fore-end transform. SV-01 stays fixed. XR lifecycle items unchanged.
 2026-12-28 Kasimov follow-up only switches the raised TMD support target. No XR changes.
 2026-12-28 input and menu pass changes the menu layer and input gates only. No XR lifecycle or swapchain retry changes.
+2026-12-28 valid19 restored the game with protected_changed empty. The native Age activation succeeded with grip held. Physical headset acceptance remains open.
