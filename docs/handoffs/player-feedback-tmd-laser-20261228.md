@@ -33,20 +33,45 @@ hidden while the gun is holstered or not in hand. On public builds the only way
 to turn it off is `[Render] LaserSight=0`: the menu has no row and the hold-A
 toggle is disabled by ReloadControlLayout=1.
 
+## Two-handed grip, also without the TMD
+
+The old rule pointed the barrel along the line from the gun hand to the support
+hand. Hands on a pistol sit side by side, so the pistol turned sideways; long
+guns jumped to the line at the moment of the grip and could fold backwards when
+the hands were close.
+
+- `trackedgrip::SupportLine` stores the yaw/pitch offset between barrel and hand
+  line at the grip, so gripping changes nothing and only later movement steers.
+  Capture needs hands at least 0.10 m apart and roughly along the barrel; the
+  steering fades out between 0.10 and 0.05 m.
+- The Centurion keeps the aim of the gun hand (`UseSupportAimVector` pistol).
+- `Input/TrackedSupportAim=0` restores the old policy for every gun.
+
+## Left hand with the gun holstered (`Input/TmdHolsterWrist`, default 1)
+
+- `dualaction::Eligible` dropped the tracked pose of BOTH hands as soon as the
+  gun was stored. Now only the gun hand leaves it.
+- The TMD's socket parts (729, 843, 251, 207, 118 vertices) share the extra-arm
+  role, so the holster rule in `FgRidesGun` left them at the camera while the
+  hand moved. `dualtmd::HolsteredTmdPartRides` keeps them on the off hand.
+
 ## Host tests
 
-test-dual-weapon-tmd.ps1 -SkipOled, test-laser-sight, test_settings_panel.py;
-test-tracked-support-aim.py 1161/0 failures; test-tracked-view-caller.py 24+144/0;
-test-tmd-render-owner.py 77/0 (fixture stubs extended for the world depth quad).
+test-dual-weapon-tmd.ps1 -SkipOled exit 0 (includes test-support-line 421/0),
+test-tracked-support-aim.py 1165/0, test-tracked-view-caller.py 24+144/0,
+test-tmd-render-owner.py 82/0, test-laser-sight, test_settings_panel.py.
+
+## Simulator, right-handed, tmd.sav
+
+New DLL: grip on Valkyrie does not move the barrel, a 8 cm sideways move of the
+support hand steers it, release returns to the gun hand; the pistol does not turn;
+no beam with the gun stored; laser row present. First run showed the detached TMD
+core with a stored gun, fixed afterwards (second bullet above).
 
 ## Open
 
-- Right-handed, TMD owned, gun holstered or another state refused by
-  dualaction::Eligible: the left glove uses the older unanchored pose. A visible
-  jump is expected from the code, not measured. Not changed.
 - With the TMD raised, Valkyrie and Volk do not use their authored support pose
   for the left hand (UseWeaponAuthoredPair). Not changed.
+- While a magazine is carried the left hand uses the other pose. Not changed.
 - Scope: no defect identified from the report; ask the player for details.
-- Simulator A/B: public DLL against this DLL, same save (tmd.sav), right-handed.
-  Head pitch +/-20 with fixed controllers; support hand moved sideways; grip and
-  release on Valkyrie, Volk, Kasimov; laser with the gun holstered; laser row.
+- No headset test.

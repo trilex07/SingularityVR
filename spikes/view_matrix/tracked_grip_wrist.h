@@ -27,6 +27,44 @@ inline bool SupportOrientation(gloves::Q primary,gloves::V delta,gloves::Q& out)
         turn.w*q.w-turn.x*q.x-turn.y*q.y-turn.z*q.z};
     return gloves::Normalize(result,out);
 }
+// The hand line rarely matches the barrel when the second hand closes on the gun.
+// Keep that difference from the moment of the grip, so the gun does not jump,
+// and let later movement of either hand turn it. Yaw and pitch only: rolling the
+// primary wrist must not swing the barrel.
+struct SupportLine {
+    bool valid=false;float yaw=0,pitch=0;
+    static float Yaw(gloves::V v){return std::atan2(-v.x,-v.z);}
+    static float Pitch(gloves::V v){return std::atan2(v.y,std::sqrt(v.x*v.x+v.z*v.z));}
+    static bool Unit(gloves::V delta,gloves::V& out,float& length){
+        if(!gloves::Finite(delta))return false;
+        length=std::sqrt(gloves::Dot(delta,delta));
+        if(!std::isfinite(length)||length<.05f)return false;
+        out=delta*(1.f/length);return true;
+    }
+    void Reset(){valid=false;}
+    // A hand beside or behind the primary one gives no usable barrel line. The
+    // primary aim stays in charge until the hand has moved forward.
+    void Update(gloves::Q primary,gloves::V delta){
+        if(valid)return;
+        gloves::Q q;gloves::V line;float length=0;
+        if(!gloves::Normalize(primary,q)||!Unit(delta,line,length)||length<.10f)return;
+        const auto barrel=gloves::Rotate(q,{0,0,-1});
+        if(gloves::Dot(barrel,line)<.5f)return;
+        yaw=std::remainder(Yaw(barrel)-Yaw(line),6.2831853f);pitch=Pitch(barrel)-Pitch(line);valid=true;
+    }
+    bool Direction(gloves::Q primary,gloves::V delta,gloves::V& out)const{
+        gloves::Q q;gloves::V line;float length=0;
+        if(!valid||!gloves::Normalize(primary,q)||!Unit(delta,line,length))return false;
+        const float y=Yaw(line)+yaw,p=std::fmax(-1.5f,std::fmin(1.5f,Pitch(line)+pitch));
+        const gloves::V steered{-std::sin(y)*std::cos(p),std::sin(p),-std::cos(y)*std::cos(p)};
+        // Millimetres of tracking noise become degrees when the hands touch.
+        const float t=std::fmin(1.f,(length-.05f)/.05f),weight=t*t*(3.f-2.f*t);
+        const auto barrel=gloves::Rotate(q,{0,0,-1});
+        out={barrel.x+(steered.x-barrel.x)*weight,barrel.y+(steered.y-barrel.y)*weight,
+             barrel.z+(steered.z-barrel.z)*weight};
+        return gloves::Finite(out);
+    }
+};
 // Native camera rotation is read after the engine camera update in the VS hook.
 // Component LocalToWorld already includes that rotation. Remove it before
 // applying the absolute tracking orientation; a sampled world basis is not a mount.

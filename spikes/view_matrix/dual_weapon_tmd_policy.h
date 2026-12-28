@@ -19,8 +19,10 @@ inline bool MeleeWindow(bool context, bool knifeHeld) { return !context || knife
 // behind/below the gun; using that inter-controller vector as barrel direction
 // folds the weapon toward the body. Keep the right controller's measured aim in
 // this one state. HANDS_WEAPON retains the accepted two-hand direction policy.
-inline bool UseSupportAimVector(bool twoHand, bool dualContext, int hands) {
-    return twoHand && !(dualContext && hands == 1);
+// A pistol is held with both hands side by side. The line between them points
+// across the barrel, so the second hand only steadies it.
+inline bool UseSupportAimVector(bool twoHand, bool dualContext, int hands, bool pistol = false) {
+    return twoHand && !pistol && !(dualContext && hands == 1);
 }
 
 // The native TMD mesh has three exact material sections. In dual presentation
@@ -36,6 +38,15 @@ inline bool IndependentTmdOwnsPose(bool dualContext, bool independentHands,
                                    unsigned verts, unsigned first, unsigned triangles) {
     return dualContext && independentHands && scene && !shadow && foreground &&
            NativeTmdSection(verts, first, triangles);
+}
+
+// The holster rule leaves arm-role draws on their native path so the hip pivot
+// cannot drag them. The raised TMD's own socket parts share those roles; they
+// belong to the off hand whether or not the gun is stored. The nine-vertex
+// Valkyrie part belongs to the gun and keeps the stored-weapon rule.
+inline bool HolsteredTmdPartRides(bool feature, bool raised, bool offHandValid,
+                                  unsigned verts) {
+    return feature && raised && offHandValid && verts != 0u && verts != 9u;
 }
 
 // The authored two-hand pair belongs to the weapon-hands animation. In

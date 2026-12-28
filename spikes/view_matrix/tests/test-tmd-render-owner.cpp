@@ -18,7 +18,7 @@ const LONG kFgRideMax=64,kFgSanePass=64;unsigned g_fgPrimeWindow=8;
 bool g_showControllerArms=false;int g_independentHands=1;
 struct {bool shadow=false;}g_boundShaderLayout;
 constexpr int HANDS_TMD=1,ARMED_NO=0;
-bool context=true,animated=false;
+bool context=true,animated=false,g_tmdHolsterWrist=true;
 int PlayerArmed(){return 1;}
 bool NativeAnimatedHandsNow(){return animated;}
 bool FgIsExtraArm(UINT v){return v==390;}
@@ -68,6 +68,15 @@ int main(){
  g_hideMeshIdx=2;Check(RideTargetFor(9,0,8)==0,"hide-only mode never moves");g_hideMeshIdx=3;
  g_inForeground=0;g_frameDrawIdx=100;Check(RideTargetFor(9,0,8)==0,"outside foreground/prime window stays native");
  g_inForeground=1;g_fgPassConfirmed=1;g_handsStatus=1;
+ // 390 stands for a socket part in an extra-arm role.
+ g_weaponHolstered=1;g_handsStatus=1;
+ Check(RideTargetFor(390,0,8)==2,"stored gun: raised TMD part follows the off hand");
+ Check(RideTargetFor(7444,0,4402)==0,"stored gun: native TMD section keeps palette ownership");
+ g_offHandValid=0;Check(RideTargetFor(390,0,8)==0,"stored gun: lost off hand keeps the native path");g_offHandValid=1;
+ g_tmdHolsterWrist=false;Check(RideTargetFor(390,0,8)==0,"stored gun: option OFF keeps the native path");g_tmdHolsterWrist=true;
+ g_handsStatus=2;Check(RideTargetFor(390,0,8)==0,"stored gun: arm roles stay native without the TMD");
+ g_weaponHolstered=0;
+ g_handsStatus=1;
  OwnerDevice dev;dev.bound=&nativeBuffer;
  auto route=[&](int ride=2,D3DPRIMITIVETYPE type=D3DPT_TRIANGLELIST,INT base=0,
   UINT min=11378,UINT vertices=9,UINT first=38502,UINT triangles=8){

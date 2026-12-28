@@ -2272,6 +2272,8 @@ static LONG g_dualWeaponTmdRightWrist=0; // opt-in original TMD right-wrist targ
 static bool g_trackedGripWrist=false; // opt-in anatomical grip pose; no guessed device mounting
 static bool g_trackedGripSupportContinuity=true; // default ON; right wrist retained during support
 static bool g_trackedSupportAim=true; // default ON; coherent long-gun support direction
+static trackedgrip::SupportLine g_supportLine; // render thread: XR update writes, glove/gun draws read
+static bool g_tmdHolsterWrist=true; // default ON; TMD hand keeps the tracked pose while the gun is holstered
 static LONG g_dualHandActionPose=0; // source-wrist normalization; default OFF
 static bool g_trackedDepthPrimeFix=false; // exact late-color siblings only; default OFF
 static bool g_trackedDepthPrimeProbe=false; // bounded first-refusal only; OFF
@@ -13698,7 +13700,7 @@ void UpdateFromHeadset(IDirect3DDevice9* gameDev) {
             }
         }
         if (!UpdateTrackedSupportAim(yawRad,pitchRad) && dualtmd::UseSupportAimVector(Rd(g_twoHandActive)!=0,
-                DualWeaponTmdContext(),(int)Rd(g_handsStatus)) &&
+                DualWeaponTmdContext(),(int)Rd(g_handsStatus),g_trackedSupportAim&&Rd(g_gunVerts)==5799) &&
             g_handPositionValid[AimHand()] && g_handPositionValid[OffHand()]) {
             const XrVector3f& a=g_handLastPos[AimHand()];
             const XrVector3f& b=g_handLastPos[OffHand()];
@@ -18337,7 +18339,7 @@ static bool DualActionAllowed() {
         g_sceneMode.Current()==vrscene::Mode::GameplayStereo&&!Rd(g_gamePaused)&&!Rd(g_vrUiMenu),
         NativeAnimatedHandsNow(),Rd(g_weaponHolstered)!=0,Rd(g_twoHandActive)!=0,
         g_nextOwnsGrip||g_centurionOwnsGrip||g_hipKnifeState.held>=0,AimHand()==0||AimHand()==1,
-        g_trackedGripWrist&&g_trackedGripSupportContinuity});
+        g_trackedGripWrist&&g_trackedGripSupportContinuity,g_tmdHolsterWrist});
 }
 static bool TrackedGripCamera(int32_t& yaw,int32_t& pitch) {
     // Native camera mode does not execute the matrix-rotation-only cache update.
@@ -18349,9 +18351,10 @@ static bool TrackedGripCamera(int32_t& yaw,int32_t& pitch) {
 }
 static bool TrackedSupportAimRequested() {
     const LONG gun=Rd(g_gunVerts);
-    return g_trackedSupportAim&&g_trackedGripWrist&&g_trackedGripSupportContinuity&&
-        Rd(g_dualHandActionPose)&&Rd(g_twoHandActive)&&
-        (gun==8297||gun==11387||gun==11389)&&DualWeaponTmdContext()&&
+    // Without the TMD the native gun pose is the only consumer.
+    return g_trackedSupportAim&&Rd(g_twoHandActive)&&
+        (gun==8297||gun==11387||gun==11389)&&
+        (!DualWeaponTmdContext()||(g_trackedGripWrist&&g_trackedGripSupportContinuity&&Rd(g_dualHandActionPose)))&&
         !Rd(g_weaponHolstered)&&!NativeAnimatedHandsNow();
 }
 static bool TrackedSupportAimOrientation(bool aim,gloves::Q& out) {
@@ -18360,10 +18363,18 @@ static bool TrackedSupportAimOrientation(bool aim,gloves::Q& out) {
        !g_handPoseValid[AimHand()]||!g_handPoseValid[OffHand()])return false;
     const auto& p=g_handLastPos[AimHand()];const auto& s=g_handLastPos[OffHand()];
     const auto& q=g_handAimOrientation[AimHand()];
-    return trackedgrip::SupportOrientation({q.x,q.y,q.z,q.w},{s.x-p.x,s.y-p.y,s.z-p.z},out);
+    gloves::V direction;
+    return g_supportLine.Direction({q.x,q.y,q.z,q.w},{s.x-p.x,s.y-p.y,s.z-p.z},direction)&&
+        trackedgrip::SupportOrientation({q.x,q.y,q.z,q.w},direction,out);
 }
 static bool UpdateTrackedSupportAim(float yawRad,float pitchRad) {
-    if(!TrackedSupportAimRequested())return false;
+    if(!TrackedSupportAimRequested()){g_supportLine.Reset();return false;}
+    if(g_handPositionValid[AimHand()]&&g_handPositionValid[OffHand()]&&
+       g_handPoseValid[AimHand()]&&g_handPoseValid[OffHand()]){
+        const auto& p=g_handLastPos[AimHand()];const auto& s=g_handLastPos[OffHand()];
+        const auto& a=g_handAimOrientation[AimHand()];
+        g_supportLine.Update({a.x,a.y,a.z,a.w},{s.x-p.x,s.y-p.y,s.z-p.z});
+    }
     gloves::Q q;
     if(TrackedSupportAimOrientation(true,q)){
         const auto e=vrpose::DecomposeOpenXrYXZ({q.x,q.y,q.z,q.w});
@@ -18382,7 +18393,7 @@ static bool ApplyDualActionC(float C[4][4],bool aim) {
     // Input/native gameplay threads never consume this render-owned frame cache.
     if(!Rd(g_dualHandActionPose)||GetCurrentThreadId()!=(DWORD)Rd(g_dualActionRenderThread)||
        !DualActionAllowed()||!dualaction::SideEligible(Rd(g_twoHandActive)!=0,
-           g_trackedGripWrist&&g_trackedGripSupportContinuity,aim))return false;
+           g_trackedGripWrist&&g_trackedGripSupportContinuity,aim,Rd(g_weaponHolstered)!=0))return false;
     const auto key=DualActionKey();
     bool applied=false;
     const unsigned physical=aim?AimHand():OffHand();
@@ -19265,7 +19276,7 @@ static int PrepareIndependentLeft(IDirect3DDevice9* dev, UINT verts, UINT first,
     }
     // A held weapon owns the authored right-hand grip. Its target is BuildGunC;
     // the free-wrist translation below is only consumed without that grip.
-    if(!(DualActionAllowed()&&g_dualActionFrame.Current(DualActionKey())) &&
+    if(!(DualActionAllowed()&&!Rd(g_weaponHolstered)&&g_dualActionFrame.Current(DualActionKey())) &&
        !weaponSingleHand && handanchor::TmdRightWristAnchor(Rd(g_dualWeaponTmdRightWrist)!=0,tmdGloves,
         DualWeaponTmdContext(),Rd(g_handsStatus)==HANDS_TMD,AimHand()==1,
         handValid[1],Rd(g_twoHandActive)!=0,(int)Rd(g_gloveIsolate))){
@@ -20545,6 +20556,8 @@ static bool FgRidesGun(UINT verts) {
     // impossible. Leave arm/glove draws on their native path while the latched
     // gun alone follows HolsterHipWorld().
     if (Rd(g_weaponHolstered) &&
+        !dualtmd::HolsteredTmdPartRides(g_tmdHolsterWrist!=0, Rd(g_tmdOnOffHand) && TmdRaised(),
+            Rd(g_offHandValid)!=0, verts) &&
         ((Rd(g_armsVerts) && (UINT)Rd(g_armsVerts) == verts) || FgIsExtraArm(verts))) {
         static bool said = false;
         if (!said) { said = true; Log("weapon holster: arm/glove draw kept independent; weapon-only hip transform"); }
@@ -39297,7 +39310,9 @@ void LoadIniSettings() {
     Log("ini: PreferAimPose=%d (dedicated tracked aim, legacy hand fallback)", g_preferAimPose);
     g_trackedGripSupportContinuity=GetPrivateProfileIntA("Input","TrackedGripSupportContinuity",1,path)!=0;
     g_trackedSupportAim=GetPrivateProfileIntA("Input","TrackedSupportAim",1,path)!=0;
-    Log("ini: TrackedSupportAim=%d (default ON; existing tracked continuity; long-gun support ray shared with native aim)",g_trackedSupportAim?1:0);
+    Log("ini: TrackedSupportAim=%d (default ON; long guns follow both hands from the grip, pistol keeps the primary aim)",g_trackedSupportAim?1:0);
+    g_tmdHolsterWrist=GetPrivateProfileIntA("Input","TmdHolsterWrist",1,path)!=0;
+    Log("ini: TmdHolsterWrist=%d (default ON; the TMD hand keeps its tracked pose with a holstered gun)",g_tmdHolsterWrist?1:0);
     Log("ini: TrackedGripSupportContinuity=%d (default ON; requires TrackedGripWrist; right correction only during support)",g_trackedGripSupportContinuity?1:0);
     Log("ini: TrackedGripWrist=%d (default OFF; original anatomy -> live grip quaternion/position; shared hand/TMD/gun ride)",g_trackedGripWrist?1:0);
     g_trackedDepthPrimeFix=GetPrivateProfileIntA("Render","TrackedDepthPrimeFix",0,path)!=0;

@@ -27,6 +27,7 @@ constexpr float MetresToUU(){return 69.078949f;}
 int32_t cameraYaw=0,cameraPitch=0;
 bool TrackedGripCamera(int32_t& yaw,int32_t& pitch){yaw=cameraYaw;pitch=cameraPitch;return true;}
 #ifndef SUPPORT_PIPELINE_FIXTURE
+int32_t g_weaponHolstered=0;
 // Head-only regression isolates the new support feature's default-OFF path.
 bool TrackedSupportAimOrientation(bool,gloves::Q&){return false;}
 #endif

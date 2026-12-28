@@ -2,6 +2,7 @@
 #include "../dual_weapon_tmd_policy.h"
 using XrVector3f=gloves::V;
 bool g_trackedSupportAim=true;
+trackedgrip::SupportLine g_supportLine;bool g_tmdHolsterWrist=true;
 bool g_handPositionValid[2]{true,true},g_handPoseValid[2]{true,true};
 gloves::V g_handLastPos[2]{{.2f,1.3f,-.65f},{.2f,1.3f,-.35f}};
 int32_t g_gunVerts=11387,g_weaponHolstered=0,g_handsStatus=1,g_gamePaused=0,g_vrUiMenu=0;
@@ -105,11 +106,19 @@ int main(){
  g_handsStatus=1;g_twoHandActive=1;g_gunVerts=11387;g_handAimOrientation[1]={0,0,0,1};
  g_handLastPos[0]={.31f,1.38f,-.65f};
  const auto rawPrimary=g_handAimOrientation[1];const auto rawLeft=g_handLastPos[0];
- g_yawSign=-1;g_pitchSign=-1;UpdateSupportProducer(0,0);
+ g_handLastPos[0]={.2f,1.3f,-.65f};UpdateSupportProducer(0,0);g_handLastPos[0]=rawLeft;g_yawSign=-1;g_pitchSign=-1;UpdateSupportProducer(0,0);
  Check(g_handDevYawUU>0&&g_handDevPitchUU<0,"configured native signs preserved");
  Check(g_handAimOrientation[1].x==rawPrimary.x&&g_handAimOrientation[1].w==rawPrimary.w&&
        g_handLastPos[0].x==rawLeft.x&&g_handLastPos[0].z==rawLeft.z,"raw XR poses never mutated");
  g_yawSign=g_pitchSign=1;
+ // Before the TMD is found the same grip rules apply to the native gun pose.
+ context=false;g_handsStatus=2;g_supportLine.Reset();g_handAimOrientation[1]={0,0,0,1};
+ g_handLastPos[1]={.2f,1.3f,-.35f};g_handLastPos[0]={.14f,1.24f,-.60f};g_handDevYawUU=g_handDevPitchUU=0;
+ UpdateSupportProducer(0,0);Check(std::abs(g_handDevYawUU)<=1&&std::abs(g_handDevPitchUU)<=1,"no jump at the grip without the TMD");
+ g_handLastPos[0].x+=.08f;UpdateSupportProducer(0,0);Check(g_handDevYawUU<-1000,"second hand steers without the TMD");
+ g_gunVerts=5799;g_handDevYawUU=g_handDevPitchUU=0;g_handLastPos[0]={.12f,1.28f,-.37f};
+ UpdateSupportProducer(0,0);Check(g_handDevYawUU==0&&g_handDevPitchUU==0,"second hand never turns the pistol");
+ g_trackedSupportAim=false;UpdateSupportProducer(0,0);Check(std::abs(g_handDevYawUU)>8000,"OFF keeps the old pistol policy");g_trackedSupportAim=true;
  printf("actual support producer+tracked consumer: checks=%u failures=%u\n",checks,failures);
  return failures?1:0;
 }
