@@ -130,7 +130,7 @@ inline bool Reserves(const State& s,int hand){return s.held==hand;}
 struct TriggerGate {
     bool blocked=false;
     float Update(bool reserved,float value){
-        if(reserved)blocked=true;
+        if(reserved){blocked=value>.1f;return 0.f;}
         else if(value<=.1f)blocked=false;
         return blocked?0.f:value;
     }

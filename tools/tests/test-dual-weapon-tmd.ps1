@@ -7,6 +7,8 @@ $vc = Join-Path $vs 'VC/Auxiliary/Build/vcvarsall.bat'
 $out = Join-Path $root 'build/dual-tmd-tests'
 New-Item -ItemType Directory -Force $out | Out-Null
 $tests = @(
+    'spikes/view_matrix/tests/test-hip-knife.cpp',
+    'spikes/view_matrix/tests/test-wrist-flex.cpp',
     'spikes/view_matrix/tests/test-left-handed-layout.cpp',
     'spikes/view_matrix/tests/test-mirrored-glove.cpp',
     'spikes/view_matrix/tests/test-xr-binding-profiles.cpp',

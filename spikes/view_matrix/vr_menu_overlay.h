@@ -200,7 +200,7 @@ static uipointer::V VrUiRotate(const XrQuaternionf& q,uipointer::V v) {
 }
 static bool VrUiProjectEye(int eye,uipointer::V point,uipointer::ScreenPoint& out) {
     if(eye<0||eye>1||!g_haveEyes||g_targetTanX<=0||g_targetTanY<=0)return false;
-    const XrPosef& p=g_eyePose[eye];
+    const XrPosef& p=MenuEye(eye);
     return uipointer::ProjectPoint(point,{p.position.x,p.position.y,p.position.z},
         VrUiRotate(p.orientation,{0,0,-1}),VrUiRotate(p.orientation,{1,0,0}),
         VrUiRotate(p.orientation,{0,1,0}),g_targetTanX,g_targetTanY,out);
@@ -313,11 +313,11 @@ static void DrawPauseVrSettingsRow(IDirect3DDevice9* dev,const D3DSURFACE_DESC& 
     // fallback so the row is always visible when a menu is visible.
     if (!g_vrMenuPanelValid) {
         if (!g_haveEyes || g_targetTanX <= 0 || g_targetTanY <= 0) return;
-        const auto& q = g_eyePose[0].orientation;
+        const auto& q = MenuEye(0).orientation;
         const uipointer::V head{
-            (g_eyePose[0].position.x + g_eyePose[1].position.x) * .5f,
-            (g_eyePose[0].position.y + g_eyePose[1].position.y) * .5f,
-            (g_eyePose[0].position.z + g_eyePose[1].position.z) * .5f};
+            (MenuEye(0).position.x + MenuEye(1).position.x) * .5f,
+            (MenuEye(0).position.y + MenuEye(1).position.y) * .5f,
+            (MenuEye(0).position.z + MenuEye(1).position.z) * .5f};
         g_vrMenuPanelValid = uipointer::HeadPlane(
             head, VrUiRotate(q, {0,0,-1}), VrUiRotate(q, {1,0,0}),
             VrUiRotate(q, {0,1,0}), FrontMenuDistance((int)menuClass,false,(int)Rd(g_vrMenuDistanceMm),(int)Rd(g_frontMenuDistanceMm)),
@@ -386,8 +386,8 @@ void UpdateVrUiPointer(float,bool available) {
         if(!available)for(auto& gate:g_vrUiTrigger)gate.Update(menu?uipointer::Context::Menu:uipointer::Context::Gameplay,false,false,false);
         return;
     }
-    const auto& q=g_eyePose[0].orientation;
-    uipointer::V head{(g_eyePose[0].position.x+g_eyePose[1].position.x)*.5f,(g_eyePose[0].position.y+g_eyePose[1].position.y)*.5f,(g_eyePose[0].position.z+g_eyePose[1].position.z)*.5f};
+    const auto& q=MenuEye(0).orientation;
+    uipointer::V head{(MenuEye(0).position.x+MenuEye(1).position.x)*.5f,(MenuEye(0).position.y+MenuEye(1).position.y)*.5f,(MenuEye(0).position.z+MenuEye(1).position.z)*.5f};
     uipointer::Hit hit;
     const auto& pos=g_handLastPos[AimHand()];
     float inset=Rd(g_menuInsetPct)/100.f;
