@@ -1,7 +1,7 @@
 # Player feedback 2026-12-28: TMD hand, two-handed grip, laser, scope
 
 Branch `claude/player-feedback-1228`, base 3cdf8e65 (public bHaptics source).
-State: host tests PASS, simulator and headset NOT RUN, not published.
+Follow-up branch `codex/singularity-grip-1228`, runtime commit `c3c2accd`. Host tests and simulator runs completed. Physical acceptance pending.
 
 ## Regression in the public bHaptics releases
 
@@ -68,10 +68,24 @@ support hand steers it, release returns to the gun hand; the pistol does not tur
 no beam with the gun stored; laser row present. First run showed the detached TMD
 core with a stored gun, fixed afterwards (second bullet above).
 
+## Follow-up verification
+
+The public build turned the rifle on the grip edge. The new build preserves
+the initial direction. In the raised TMD pose the support target follows the
+raw controller frame used to draw the gun. An intermediate build still used
+the idle wrist on Kasimov, leaving the glove visibly detached. c3c2accd
+selects the same fore-end for the glove and device while raised. In xrsim the
+Valkyrie and Kasimov followed the support hand through steering and rotation.
+With the pistol stored, moving the hand moved the visible core with the cuff.
+
+The right-eye scope activated at 0.2051 m axial distance, 0.0346 m radial
+error and 0.9982 alignment. The capture showed the reticle and a rendered
+image. This does not establish optical comfort or shot alignment in a headset.
+The release did not change magnification or lens dimensions.
+
 ## Open
 
-- With the TMD raised, Valkyrie and Volk do not use their authored support pose
-  for the left hand (UseWeaponAuthoredPair). Not changed.
+- Validate the fore-end poses on a headset, including Volk.
 - While a magazine is carried the left hand uses the other pose. Not changed.
 - Scope: no defect identified from the report; ask the player for details.
 - No headset test.
