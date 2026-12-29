@@ -6,6 +6,24 @@
 #include <initializer_list>
 int main(){
     using namespace dualtmd;
+    { AgeHold age;
+    assert(age.Update(true,1,1)); // stale reply
+    assert(age.Update(true,-1,300));
+    assert(!age.Update(true,1,320));
+    assert(!age.Update(true,-1,360));
+    assert(age.Update(true,-1,410));
+    assert(age.Update(true,0,430));
+    for(unsigned ms=440;ms<3500;ms+=10)assert(age.Update(true,1,ms));
+    assert(!age.Update(false,-1,3510));
+    for(int rejected:{2,3,4}){
+        assert(age.Update(true,-1,1));
+        assert(age.Update(true,rejected,250));
+        assert(age.Update(true,-1,550));
+        assert(!age.Update(false,-1,600));
+    }
+    assert(age.Update(true,-1,1));assert(!age.Update(true,1,301));
+    assert(!age.Update(false,-1,330));assert(age.Update(true,-1,350));
+    assert(age.Update(true,1,2700)); }
     assert(Context(true,true,true,true,false,false,false,true));
     for(unsigned bits=0;bits<256;++bits){
         const bool expected=(bits&15)==15 && !(bits&112) && (bits&128);

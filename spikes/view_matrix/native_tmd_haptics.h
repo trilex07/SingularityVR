@@ -141,6 +141,8 @@ static void Note(void* self, void* tmd, unsigned raw, bool start) {
         }
 
         // Proven return semantics: ret == 0 is successful activation (energy & cooldown clear)
+        if(start&&local&&power==tmdhaptics::Power::Age&&Rd(g_rawAgePressed))
+            InterlockedExchange(&g_ageResponse,(LONG)(raw&0xff));
         const bool accepted = start && ((raw & 0xff) == 0);
         const char* reason = accepted ? "activated" :
             ((raw & 0xff) == 1 ? "not_ready_or_invalid_target" :
@@ -210,7 +212,8 @@ static void UnhookBoth() {
 
 // Engine-thread lazy installer. Safe, fail-closed, no partial hook states.
 static void Poll() {
-    if (!config.tmd || InterlockedCompareExchange(&hooksReady, 0, 0)) return;
+    // Dual-hand Age acquisition needs the success result even without vibration.
+    if ((!config.tmd&&!Rd(g_dualWeaponTmdReady)) || InterlockedCompareExchange(&hooksReady, 0, 0)) return;
     if (InterlockedCompareExchange(&installAttempts, 0, 0) >= 3) return;
 
     static ULONGLONG retry = 0;

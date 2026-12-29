@@ -738,6 +738,7 @@ volatile LONG g_rawTrigger = 0;
 volatile LONG g_rawAltTrigger = 0;
 // Raw OpenXR Impulse action, before intentional XInput LT/ADS suppression.
 volatile LONG g_rawImpulsePressed = 0;
+static volatile LONG g_ageResponse=-1;
 static volatile LONG g_rawAgePressed = 0; // explicit TMD action takes priority over support
 
 // ---- ⚠️ run 155: reported STUCK TRIGGERS on a set-down controller ----
@@ -5461,7 +5462,12 @@ static bool g_fixedMenus=true;
 static int g_menuAnchorKind=0;
 static XrPosef g_menuEyes[2]{};
 static int FixedMenuKind(){
-    return !g_fixedMenus?0:Rd(g_panelOpen)?1:Rd(g_vrMenuClass)==2&&Rd(g_vrUiMenu)?2:0;
+    if(!g_fixedMenus)return 0;
+    if(Rd(g_panelOpen))return 1;
+    if(!Rd(g_vrUiMenu))return 0;
+    const int kind=(int)Rd(g_vrMenuClass);
+    // Class 4 includes the load list and confirmation dialogs.
+    return kind>=1&&kind<=4?kind+1:0;
 }
 static bool MenuAnchored(){return g_menuAnchorKind&&g_menuAnchorKind==FixedMenuKind();}
 static const XrPosef& MenuEye(int e){return MenuAnchored()?g_menuEyes[e]:g_eyePose[e];}
@@ -12390,6 +12396,15 @@ void SyncXRInput(XrTime displayTime) {
         const int dualPower=i==g_impulseBtnIdx?0:!strcmp(g_padButtons[i].name,"ageyoung")?1:-1;
         if(dualPower>=0)
             down=dualPowerLatch[dualPower].Update(dualOwnsPower,dualPowerReserved,down);
+        if(i==g_ageBtnIdx){
+            static dualtmd::AgeHold hold;
+            const int result=(int)InterlockedExchange(&g_ageResponse,-1);
+            const bool eligible=dualOwnsPower&&!dualPowerReserved&&feedGame&&!uiMenu&&
+                !Rd(g_gamePaused)&&!Rd(g_panelOpen)&&!Rd(g_rawImpulsePressed)&&
+                g_xrSessionState==XR_SESSION_STATE_FOCUSED;
+            const bool output=hold.Update(down&&eligible,result,GetTickCount64());
+            if(eligible)down=output;
+        }
         // R1 = the existing primary Use/grip action. Consume only in the
         // scoped two-hand context; never emit native use/reload while steadying.
         if(steadyAimHeld&&i==2)down=false;
@@ -13324,12 +13339,18 @@ void UpdateFromHeadset(IDirect3DDevice9* gameDev) {
             InterlockedExchange64(&g_hotHmdPoseFrame, static_cast<LONG64>(g_hotPathSampler.frame_token()));
         for (uint32_t i = 0; i < n && i < 2; ++i) { g_eyePose[i] = views[i].pose; g_eyeFov[i] = views[i].fov; }
         const int menuKind=FixedMenuKind();
-        if(!menuKind||n<2||!(vs.viewStateFlags&XR_VIEW_STATE_POSITION_VALID_BIT)||g_xrSessionState!=XR_SESSION_STATE_FOCUSED)g_menuAnchorKind=0;
-        else if(g_menuAnchorKind!=menuKind){
-            for(int e=0;e<2;++e)g_menuEyes[e]=g_eyePose[e];
+        static ULONGLONG menuLast=0;
+        const auto nowMenu=GetTickCount64();
+        // Keep one anchor through brief focus gaps between GFx pages.
+        // MenuAnchored still refuses submission while there is no menu.
+        if(n<2||!(vs.viewStateFlags&XR_VIEW_STATE_POSITION_VALID_BIT)||g_xrSessionState!=XR_SESSION_STATE_FOCUSED||
+           (!menuKind&&nowMenu-menuLast>500))g_menuAnchorKind=0;
+        else if(menuKind&&g_menuAnchorKind!=menuKind){
+            if(!g_menuAnchorKind)for(int e=0;e<2;++e)g_menuEyes[e]=g_eyePose[e];
             g_menuAnchorKind=menuKind;
             Log("menu LOCAL anchor kind=%d head=%.3f %.3f %.3f",menuKind,g_menuEyes[0].position.x,g_menuEyes[0].position.y,g_menuEyes[0].position.z);
         }
+        if(menuKind)menuLast=nowMenu;
         g_haveEyes = (n >= 2);
         g_eyePositionsValid=g_haveEyes && (vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT)!=0;
         if(g_haveEyes)g_gazeHeadSampleMs=GetTickCount64();
@@ -14510,7 +14531,11 @@ void UpdateFromHeadset(IDirect3DDevice9* gameDev) {
                         }
                     }
                     if(MenuAnchored()&&!cinemaQuadSubmitted&&g_targetTanX>0&&g_targetTanY>0){
-                        const float distance=std::clamp((g_menuAnchorKind==1?Rd(g_vrMenuDistanceMm):Rd(g_frontMenuDistanceMm))*.001f,.5f,4.f);
+                        const int page=g_menuAnchorKind-1;
+                        const float distance=std::clamp(ContextMenuDistance(page,page==0,
+                            Rd(g_vrUiStationMovie)||(Rd(g_contextPointerProjection)&&Rd(g_vrUiDirectCanvas)),
+                            FrontMenuDistance(page,page==0,(int)Rd(g_vrMenuDistanceMm),(int)Rd(g_frontMenuDistanceMm)),
+                            (int)Rd(g_stationMenuDistanceMm)),.5f,4.f);
                         const auto& left=g_menuEyes[0]; const auto& right=g_menuEyes[1];
                         const auto forward=WwRotate(left.orientation,{0,0,-1});
                         const XrVector3f centre{(left.position.x+right.position.x)*.5f,(left.position.y+right.position.y)*.5f,(left.position.z+right.position.z)*.5f};
@@ -14518,7 +14543,7 @@ void UpdateFromHeadset(IDirect3DDevice9* gameDev) {
                             auto& q=stereoQuads[e];q.space=g_xrSpace;
                             q.eyeVisibility=e?XR_EYE_VISIBILITY_RIGHT:XR_EYE_VISIBILITY_LEFT;
                             // Flat settings are identical for both eyes. Native menus already contain disparity.
-                            const auto& origin=g_menuAnchorKind==1?centre:g_menuEyes[e].position;
+                            const auto& origin=g_menuAnchorKind<=2?centre:g_menuEyes[e].position;
                             q.pose={left.orientation,{origin.x+forward.x*distance,origin.y+forward.y*distance,origin.z+forward.z*distance}};
                             q.size={2*distance*g_targetTanX,2*distance*g_targetTanY};
                             q.subImage=projViews[e].subImage;
@@ -19548,7 +19573,9 @@ static int PrepareIndependentLeft(IDirect3DDevice9* dev, UINT verts, UINT first,
     if(Rd(g_wristFlex)&&rigidGloves&&(tmdGloves||correctedNoTmd)&&!supportGrip&&!nativeCarry&&!nativeOffKnife&&!g_leftHanded){
         for(int side=0;side<2;++side)if(handValid[side]){
             const float roll=Rd(side?g_handDevRollUU:g_offHandDevRollUU)*(6.2831853f/65536.f);
-            if(fabsf(roll)>.001f&&wristflex::Apply(reinterpret_cast<float (*)[3][4]>(changed),sectionMap,slots,tmdGloves,side,roll)){
+            const float yaw=Rd(side?g_handDevYawUU:g_offHandDevYawUU)*(6.2831853f/65536.f);
+            const float pitch=Rd(side?g_handDevPitchUU:g_offHandDevPitchUU)*(6.2831853f/65536.f);
+            if(wristflex::Apply(reinterpret_cast<float (*)[3][4]>(changed),sectionMap,slots,tmdGloves,side,roll,yaw,pitch)){
                 static unsigned noted=0;if(noted++<6)Log("wrist flex: side=%d roll=%.3f slots=%d",side,roll,slots);
             }
         }
@@ -19794,6 +19821,15 @@ static int PrepareIndependentLeft(IDirect3DDevice9* dev, UINT verts, UINT first,
             reinterpret_cast<const float (*)[4]>(saved),
             reinterpret_cast<const float (*)[4]>(changed),
             g_leftHanded?hardwareDelta:delta,shortSleeve);
+    // SVTG draws the actual cuff and device in material 1. Material 0
+    // alone only changes a thin band of blended glove vertices.
+    if(shortSleeveReady&&Rd(g_wristFlex)&&rigidGloves&&!g_leftHanded&&!supportGrip&&!nativeCarry&&!nativeOffKnife){
+        constexpr float rad=6.2831853f/65536.f;
+        if(wristflex::Sleeve(reinterpret_cast<float (*)[3][4]>(shortSleeve),sectionMap,slots,
+            Rd(g_offHandDevRollUU)*rad,Rd(g_offHandDevYawUU)*rad,Rd(g_offHandDevPitchUU)*rad)){
+            static int notes=0;if(notes++<3)Log("wrist flex: articulated TMD sleeve, wrist pivot preserved");
+        }
+    }
     // Internal palette writes must bypass camera/HUD upload classification.
     if(g_tmdKnifePaletteProbe&&tmdGloves&&g_hipKnifeState.held==AimHand()){
         static unsigned samples=0;
