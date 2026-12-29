@@ -78,6 +78,28 @@ inline bool GuardMixedTmdSection(bool feature, bool dualContext, bool gameplay,
 }
 
 // Release-to-rearm: releasing support with L2/Square still down must not fire.
+// Ret 1 is the native not-ready / no-target result. Only re-arm a held
+// button after that specific response. A success, unknown result, lack of
+// energy or cooldown must never trigger a second cast from the same press.
+struct AgeHold {
+    bool held=false,rejected=false,terminal=false;
+    std::uint64_t started=0,edge=0,gap=0;
+    bool Update(bool down,int response,std::uint64_t now){
+        if(!down){*this={};return false;}
+        if(!held){held=true;started=edge=now;return true;}
+        if(response>=0){
+            if(response==1&&!terminal)rejected=true;
+            else {terminal=true;rejected=false;}
+        }
+        if(gap){
+            if(terminal||now-gap<85)return false;
+            gap=0;edge=now;rejected=false;
+        }else if(!terminal&&rejected&&now-edge>=230&&now-started<2300){
+            gap=now;return false;
+        }
+        return true;
+    }
+};
 struct PowerLatch {
     bool blocked=false;
     bool Update(bool enabled, bool reserved, bool down) {
