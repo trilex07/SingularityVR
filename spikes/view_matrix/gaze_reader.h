@@ -1,5 +1,6 @@
 #pragma once
 #include "gaze_interaction.h"
+#include "tx_eye_status.h"
 namespace svrgaze {
 class Reader {
     HANDLE mapping=nullptr;
@@ -23,10 +24,16 @@ class Reader {
     }
 public:
     bool Read(float (&d)[3],std::uint64_t* publishMs=nullptr){
+        unsigned age{};
+        if(txeye::read(d,&age)){
+            if(publishMs)*publishMs=GetTickCount64()-age;
+            return true;
+        }
         AcquireSRWLockExclusive(&lock);
         svr::psvr2::GazeSample s{};const bool read=ReadSample(s);
         ReleaseSRWLockExclusive(&lock);
         const bool valid=read&&Direction(s,GetTickCount64(),d);
+        txeye::toolkit(valid);
         if(publishMs)*publishMs=valid?s.publishMs:0;
         return valid;
     }

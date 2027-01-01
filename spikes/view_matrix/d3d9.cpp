@@ -1,5 +1,6 @@
 ﻿#include "two_hand_grip.h"
 #include "handedness.h"
+#include "tx_eye.h"
 #include "mirrored_glove.h"
 #include "xr_binding_profiles.h"
 #include "tmd_gravity_grip.h"
@@ -5076,7 +5077,7 @@ bool InitXR() {
         ici.applicationInfo.apiVersion = v;
         ici.enabledExtensionCount = 1;
         ici.enabledExtensionNames = exts;
-        r = xrCreateInstance(&ici, &g_xrInstance);
+        r = txeye::create(xrGetInstanceProcAddr, xrCreateInstance, &ici, &g_xrInstance, g_gazeEnabled != 0);
         if (XR_SUCCEEDED(r)) break;
     }
     if (XR_FAILED(r)) return XrStartFailed(false, runtimeManifest.empty(), r);
@@ -11336,7 +11337,7 @@ bool InitXRInput() {
     XrSessionActionSetsAttachInfo ai{ XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO };
     ai.countActionSets = 1;
     ai.actionSets = &g_actionSet;
-    if (XR_FAILED(xrAttachSessionActionSets(g_xrSession, &ai))) {
+    if (XR_FAILED((txeye::bind(g_xrSession, &ai), xrAttachSessionActionSets(g_xrSession, &ai)))) {
         Log("xrinput: xrAttachSessionActionSets failed - controllers unavailable"); return false;
     }
 
@@ -13332,6 +13333,7 @@ void UpdateFromHeadset(IDirect3DDevice9* gameDev) {
     g_hotPathSampler.count(hotpath::Counter::xr_locate_views);
     g_eyePositionsValid=false;
     g_gazeHeadSampleMs=0;
+    txeye::sample(g_xrSession, vli.displayTime);
     if (XR_SUCCEEDED(xrLocateViews(g_xrSession, &vli, &vs, 2, &n, views)) && n >= 1 &&
         (vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT)) {
         // keep the per-eye poses/FOVs for the projection layer submitted below
@@ -30582,6 +30584,7 @@ static void DrawVrPanel(IDirect3DDevice9* dev) {
     int widest = TextGlyphCount(PanelPageTitle(g_panelPage));
     const int footerWidth = TextGlyphCount(PanelPageFooter(g_panelPage));
     if (footerWidth > widest) widest = footerWidth;
+    if (*txeye::status() && widest<40) widest=40;
     for (int i = 0; i < nRows; ++i) {
         const int len = TextGlyphCount(rows[i]);
         if (len > widest) widest = len;
@@ -30677,6 +30680,7 @@ static void DrawVrPanel(IDirect3DDevice9* dev) {
     for (int eye = 0; eye < eyes; ++eye) {
         const int x0 = (int)(eye * halfW + halfW / 2) - boxW / 2;
         n = TextRects(r, n, kCap, x0, y0, px, PanelPageTitle(g_panelPage));
+        if(*txeye::status()) n=TextRects(r,n,kCap,x0,y0+lh,px,txeye::status());
     }
     ClearRects(dev, r, n, D3DCOLOR_XRGB(229, 192, 129));
     n = 0;
@@ -30741,6 +30745,7 @@ bool VrPanelHitNormalized(LONG uInt, LONG vInt, int* rowIndex) {
     int widest = TextGlyphCount(PanelPageTitle(g_panelPage));
     const int footerWidth = TextGlyphCount(PanelPageFooter(g_panelPage));
     if (footerWidth > widest) widest = footerWidth;
+    if (*txeye::status() && widest<40) widest=40;
     for (int i = 0; i < nRows; ++i) {
         PanelRowText(PanelRowId(i), row, sizeof(row));
         const int len = TextGlyphCount(row); if (len > widest) widest = len;
