@@ -11337,7 +11337,7 @@ bool InitXRInput() {
     XrSessionActionSetsAttachInfo ai{ XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO };
     ai.countActionSets = 1;
     ai.actionSets = &g_actionSet;
-    if (XR_FAILED((txeye::bind(g_xrSession, &ai), xrAttachSessionActionSets(g_xrSession, &ai)))) {
+    if (XR_FAILED((txeye::bind(g_xrSession, &ai,false,L"Singularity"), xrAttachSessionActionSets(g_xrSession, &ai)))) {
         Log("xrinput: xrAttachSessionActionSets failed - controllers unavailable"); return false;
     }
 
