@@ -1,6 +1,6 @@
 ﻿#include "two_hand_grip.h"
 #include "handedness.h"
-#include "tx_eye.h"
+#include "profile_panel.h"
 #include "mirrored_glove.h"
 #include "xr_binding_profiles.h"
 #include "tmd_gravity_grip.h"
@@ -8166,6 +8166,7 @@ struct PadButtonAction {
 // before they start playing. A hold works identically in gameplay, in the pause menu and on the
 // main menu, and needs no state detection at all.
 volatile LONG g_panelOpen = 0;
+static profilepanel::Offer g_profileOffer;
 int  g_panelRow = 0;
 bool g_panelDirty = false;      // has anything changed since it was opened?
 volatile LONG g_vrTutorialLanguage = 0; // selected on the tutorial start screen: 1=PL, 2=EN
@@ -11337,10 +11338,12 @@ bool InitXRInput() {
     XrSessionActionSetsAttachInfo ai{ XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO };
     ai.countActionSets = 1;
     ai.actionSets = &g_actionSet;
-    if (XR_FAILED((txeye::bind(g_xrSession, &ai,false,L"Singularity"), xrAttachSessionActionSets(g_xrSession, &ai)))) {
+    txeye::panel::bindSession(g_xrSession,&ai,L"Singularity");
+    if (XR_FAILED(xrAttachSessionActionSets(g_xrSession, &ai))) {
         Log("xrinput: xrAttachSessionActionSets failed - controllers unavailable"); return false;
     }
 
+    g_profileOffer.init();
     // After attach, deliberately: some runtimes reject xrCreateActionSpace before the action set
     // is attached to the session, and the spec does not require them to accept it.
     if (g_actHandPose != XR_NULL_HANDLE) {
@@ -11429,6 +11432,7 @@ void SyncXRInput(XrTime displayTime) {
     // are simply inactive. Zeroing here is what stops the player walking on for ever because the
     // stick was held when the headset was taken off or a system overlay took focus.
     if (sr != XR_SUCCESS) {
+        g_profileOffer.input={};
         g_weaponSteadyFilter[0]={};g_weaponSteadyFilter[1]={};
         CancelCenturionInput();
         g_hipKnifeState={};g_hipKnifeVisible=false;
@@ -12653,7 +12657,61 @@ void SyncXRInput(XrTime displayTime) {
         InterlockedExchange(&g_panelOpen, 0);
         Log("VR settings: auto-closed when main/pause menu lost focus");
     }
+    // The existing menu classifications are 2 main and 3 pause. Wait for
+    // stable focus and leave player-opened settings alone.
+    auto& offer=g_profileOffer;
+    const LONG menu=InterlockedCompareExchange(&g_vrMenuClass,0,0);
+    const bool focused=feedGame && g_xrSessionState==XR_SESSION_STATE_FOCUSED && (menu==2 || menu==3);
+    if(offer.paint.load() && (!InterlockedCompareExchange(&g_panelOpen,0,0) || !focused)){
+        if(focused)offer.deferred=true;
+        offer.hide();
+        InterlockedExchange(&g_panelOpen,0);
+    }
+    if(!focused)offer.since=0;
+    if(focused && !InterlockedCompareExchange(&g_panelOpen,0,0) && offer.pending()){
+        const auto now=GetTickCount64();
+        if(!offer.since)offer.since=now;
+        if(now-offer.since>=500){
+            offer.publish(g_leftHanded!=0);
+            InterlockedExchange(&g_panelOpen,1);
+        }
+    }
     static settingspanel::Click panelClick;
+    if(offer.paint.load()){
+        panelClick.Update(false,false);
+        const bool fire=ReadPanelTrigger(g_actFire,pollOff)>.5f;
+        const bool select=getBool(g_actUiSelect),back=getBool(g_actUiBack);
+        UpdateVrUiPointer(fire?1.f:0.f,true);
+        InterlockedExchange(&g_vrUiDown,fire?1:0);
+        if(offer.draining){
+            if(!fire&&!select&&!back&&fabsf(panelY)<.3f){
+                offer.hide();
+                if(offer.pending())offer.publish(g_leftHanded!=0);
+                else InterlockedExchange(&g_panelOpen,0);
+            }
+        }else if(back){
+            offer.deferred=true;offer.draining=true;
+        }else{
+            int row=-1;
+            if(Rd(g_vrUiValid)){
+                LONG u=0,v=0;ReadVrUiPair(u,v);
+                VrPanelHitNormalized(u,v,&row);
+            }
+            const int ray=row==profilepanel::Yes?1:row==profilepanel::No?2:0;
+            const auto answer=offer.input.step(offer.visible(),panelY,ray,fire,select);
+            if(answer){
+                char path[MAX_PATH]{};wchar_t file[MAX_PATH]{};
+                if(IniPath(path))MultiByteToWideChar(CP_ACP,0,path,-1,file,MAX_PATH);
+                offer.answer(*answer,file,[](bool left,bool swap){
+                    g_leftHandedPending=left;
+                    InterlockedExchange(&g_swapSticks,swap?1:0);
+                });
+            }
+            if(!offer.draining)offer.publish(g_leftHanded!=0);
+        }
+        ClearPad();
+        return;
+    }
     if (!Rd(g_panelOpen)) panelClick.Update(false, false);
     if (InterlockedCompareExchange(&g_panelOpen, 0, 0)) {
         static bool armedY = true, armedX = true;
@@ -30306,12 +30364,14 @@ static int TmdMarkerRects(D3DRECT* r, int n, int cap, bool wantHand) {
 // ⚠ VALIDATE THE INSTRUMENT: the HRESULT was never checked here. The call had been failing in plain
 // sight with nothing to say so, which is the whole reason this reached a wearer twice. It is checked
 // now, and a failure names the batch and the total so the next reading starts from a number.
+static thread_local unsigned panelClearFailures=0;
 static void ClearRects(IDirect3DDevice9* dev, const D3DRECT* r, int n, D3DCOLOR colour) {
     const int kBatch = 1024;
     for (int i = 0; i < n; i += kBatch) {
         const int cnt = (n - i < kBatch) ? (n - i) : kBatch;
         const HRESULT hr = dev->Clear((DWORD)cnt, r + i, D3DCLEAR_TARGET, colour, 0.0f, 0);
         if (FAILED(hr)) {
+            ++panelClearFailures;
             static bool clearWarned = false;
             if (!clearWarned) {
                 clearWarned = true;
@@ -30529,9 +30589,13 @@ static void DrawVrPanel(IDirect3DDevice9* dev) {
         dev->SetViewport(&panelVp);
     }
 
-    const int nRows = PanelRowCount();
+    const profilepanel::Card card{g_profileOffer.paint.load()};
+    const int nRows = card.bits ? profilepanel::Rows : PanelRowCount();
     char rows[kPanelRowsMax][96];
-    for (int i = 0; i < nRows; ++i) PanelRowText(PanelRowId(i), rows[i], sizeof(rows[i]));
+    for (int i = 0; i < nRows; ++i) {
+        if(card.bits)strcpy_s(rows[i],card.row(i));
+        else PanelRowText(PanelRowId(i), rows[i], sizeof(rows[i]));
+    }
 
     DWORD oldScissor = FALSE;
     dev->GetRenderState(D3DRS_SCISSORTESTENABLE, &oldScissor);
@@ -30581,8 +30645,8 @@ static void DrawVrPanel(IDirect3DDevice9* dev) {
     // Measured, not assumed. This was a hardcoded 30 "widest row plus margin", which silently
     // becomes too narrow the first time a row is added with a longer label - and the failure is
     // text spilling past the plate, not a compile error. +2 for the margin the constant included.
-    int widest = TextGlyphCount(PanelPageTitle(g_panelPage));
-    const int footerWidth = TextGlyphCount(PanelPageFooter(g_panelPage));
+    int widest = card.bits ? profilepanel::Columns-2 : TextGlyphCount(PanelPageTitle(g_panelPage));
+    const int footerWidth = card.bits ? 0 : TextGlyphCount(PanelPageFooter(g_panelPage));
     if (footerWidth > widest) widest = footerWidth;
     if (*txeye::status() && widest<40) widest=40;
     for (int i = 0; i < nRows; ++i) {
@@ -30602,7 +30666,7 @@ static void DrawVrPanel(IDirect3DDevice9* dev) {
     // only ever raises, so a row longer than its page's constant still cannot spill past the plate.
     static_assert(kGlyphW == 5 && kGlyphH == 7, "settings-panel layout glyph contract");
     const settingspanel::Layout layout = settingspanel::Make(
-        (int)panelDesc.Width,(int)panelDesc.Height,dup,nRows,widest,kPageCols[g_panelPage]);
+        (int)panelDesc.Width,(int)panelDesc.Height,dup,nRows,widest,card.bits ? profilepanel::Columns : kPageCols[g_panelPage]);
     const int px=layout.px,lh=layout.line,boxW=layout.width,boxH=layout.height,y0=layout.y;
     const LONG halfW=layout.half;
 
@@ -30626,6 +30690,7 @@ static void DrawVrPanel(IDirect3DDevice9* dev) {
     const int kCap = kPanelRowsMax * 44 * 21 * 2 + 64;
     static D3DRECT r[kCap];
 
+    const unsigned failuresBefore=panelClearFailures;
     // The plate first, as one rectangle per eye.
     int n = 0;
     for (int eye = 0; eye < eyes && n < kCap; ++eye) {
@@ -30637,7 +30702,7 @@ static void DrawVrPanel(IDirect3DDevice9* dev) {
     ClearRects(dev, r, n, D3DCOLOR_XRGB(12, 17, 20));
     if(Rd(g_uiRemasterRuntime))DrawUiRemasterPlate(dev,layout,eyes,
         (int)panelDesc.Width,(int)panelDesc.Height);
-    const bool remasterSettingsReady=DrawUiRemasterSettings(dev,layout,eyes,
+    const bool remasterSettingsReady=!card.bits && DrawUiRemasterSettings(dev,layout,eyes,
         (int)panelDesc.Width,(int)panelDesc.Height,g_panelPage,g_panelRow);
 
     // Katorga instrument-panel frame: restrained steel rails and a warm
@@ -30667,7 +30732,9 @@ static void DrawVrPanel(IDirect3DDevice9* dev) {
     n = 0;
     for (int eye = 0; eye < eyes && n < kCap; ++eye) {
         const int cx = (int)(eye * halfW + halfW / 2);
-        const int ry = y0 + lh * (2 + g_panelRow);
+        if(card.bits && !card.selected())continue;
+        const int selected=card.bits ? profilepanel::Yes+card.selected()-1 : g_panelRow;
+        const int ry = y0 + lh * (2 + selected);
         r[n].x1 = cx - boxW / 2 - px * 2; r[n].y1 = ry - px;
         r[n].x2 = cx + boxW / 2 + px * 2; r[n].y2 = ry + (kGlyphH + 1) * px;
         ++n;
@@ -30679,8 +30746,8 @@ static void DrawVrPanel(IDirect3DDevice9* dev) {
     n = 0;
     for (int eye = 0; eye < eyes; ++eye) {
         const int x0 = (int)(eye * halfW + halfW / 2) - boxW / 2;
-        n = TextRects(r, n, kCap, x0, y0, px, PanelPageTitle(g_panelPage));
-        if(*txeye::status()) n=TextRects(r,n,kCap,x0,y0+lh,px,txeye::status());
+        n = TextRects(r, n, kCap, x0, y0, px, card.bits ? card.title() : PanelPageTitle(g_panelPage));
+        if(!card.bits && *txeye::status()) n=TextRects(r,n,kCap,x0,y0+lh,px,txeye::status());
     }
     ClearRects(dev, r, n, D3DCOLOR_XRGB(229, 192, 129));
     n = 0;
@@ -30695,12 +30762,14 @@ static void DrawVrPanel(IDirect3DDevice9* dev) {
     for (int eye = 0; eye < eyes; ++eye) {
         const int x0 = (int)(eye * halfW + halfW / 2) - boxW / 2;
         n = TextRects(r, n, kCap, x0, y0 + lh * (nRows + 2), px,
-                      PanelPageFooter(g_panelPage));
+                      card.bits ? card.footer() : PanelPageFooter(g_panelPage));
     }
     // The native footer remains the readable navigation authority. The baked
     // 900x32 footer shrank below the accepted glyph height on this panel.
     ClearRects(dev, r, n, D3DCOLOR_XRGB(168, 178, 190));
     n += bodyRects;
+    if(card.bits)g_profileOffer.drawn.store(n<kCap && bodyRects>0 && px>0 &&
+        failuresBefore==panelClearFailures ? card.bits : 0u);
     // ⭐ run 248: loud, not silent. A page that cannot fit must SAY so - the failure it replaces
     // was indistinguishable from the feature being broken, and cost a headset run to report.
     if (n >= kCap) {
@@ -30716,7 +30785,7 @@ static void DrawVrPanel(IDirect3DDevice9* dev) {
     // that the blank page is the big one, without anyone having to be wearing the headset.
     {
         static int lastLogged = -1;
-        if (g_panelPage != lastLogged) {
+        if (!card.bits && g_panelPage != lastLogged) {
             lastLogged = g_panelPage;
             Log("VR panel: page %d (%s), %d row(s), %d text rect(s) in %d Clear batch(es), px %d eyes %d half %ld",
                 g_panelPage, PanelPageTitle(g_panelPage), nRows, n, (n + 1023) / 1024, px, eyes, halfW);
@@ -30740,18 +30809,19 @@ bool VrPanelHitNormalized(LONG uInt, LONG vInt, int* rowIndex) {
     if (!rowIndex || !width || !height || !Rd(g_panelOpen)) return false;
     const bool dup = Rd(g_dupDraws) != 0;
     const float u=(float)uInt/1000000.0f,v=(float)vInt/1000000.0f;
-    const int nRows = PanelRowCount();
+    const profilepanel::Card card{g_profileOffer.paint.load()};
+    const int nRows = card.bits ? profilepanel::Rows : PanelRowCount();
     char row[96] = {};
-    int widest = TextGlyphCount(PanelPageTitle(g_panelPage));
-    const int footerWidth = TextGlyphCount(PanelPageFooter(g_panelPage));
+    int widest = card.bits ? profilepanel::Columns-2 : TextGlyphCount(PanelPageTitle(g_panelPage));
+    const int footerWidth = card.bits ? 0 : TextGlyphCount(PanelPageFooter(g_panelPage));
     if (footerWidth > widest) widest = footerWidth;
     if (*txeye::status() && widest<40) widest=40;
-    for (int i = 0; i < nRows; ++i) {
+    if(!card.bits)for (int i = 0; i < nRows; ++i) {
         PanelRowText(PanelRowId(i), row, sizeof(row));
         const int len = TextGlyphCount(row); if (len > widest) widest = len;
     }
     const settingspanel::Layout layout=settingspanel::Make(
-        width,height,dup,nRows,widest,kPageCols[g_panelPage]);
+        width,height,dup,nRows,widest,card.bits ? profilepanel::Columns : kPageCols[g_panelPage]);
     // The ray reports logical UV inside the inset head plane. DrawVrPanel is
     // drawn on the full per-eye backbuffer, so undo that inset exactly once.
     // The old SBS re-split treated this UV as a full two-eye pixel address.

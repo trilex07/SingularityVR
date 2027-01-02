@@ -1,9 +1,15 @@
 {
-  "version": "0.10.0",
+  "version": "0.19.0",
   "sha256_lf": {
     "tx_eye.h": "a2d59aa5b2d04ddbf781dd390182ac16b366bbd1b700ddb8fba9a2bde8e5db3d",
     "tx_eye_status.h": "48ad185ca2f32eed71a0465c6c2740427c751b67107cf3db01b03262d11c422d",
     "txvr_consent.h": "a029599d9e4acc75c8fd67464d1f2818d0f7fe0270a14258c0afdf737b44eebf",
-    "txvr_eye_profile.h": "be118f357c5ef7dde5c867c6d02d8d97a0b1d150d9bdc2db9a43eb7406023961"
+    "txvr_controls.h": "6f3c0b4034b0839658b6223e6712b5fb01d63722911504101accdcf2905abb26",
+    "txvr_controls_ini.h": "fc50e8145c2dc15ce1537f18478ceda5619ecd882070b08ca6dc8e6b6bbc4209",
+    "txvr_controls_win.h": "7f556675b0ed010df612d9dbcd6abcac88fabf4256f6c277f8b1a0a5002898b9",
+    "txvr_eye_profile.h": "be118f357c5ef7dde5c867c6d02d8d97a0b1d150d9bdc2db9a43eb7406023961",
+    "txvr_list_choice.h": "2801ea252e1256e794570857f4710818e918db70a8516a21e037980eb2b5e782",
+    "txvr_local_profile.h": "9cfd70dd6506e353130682d3769ec1fc4b085e43f9ed93a706291e82d0cbbd8a",
+    "txvr_panel_prompt.h": "a5a488d390b4286338dae8e4c2fa707c52a22a6d45e26eeed63522f798a62f4c"
   }
 }
