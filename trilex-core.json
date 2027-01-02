@@ -1,7 +1,7 @@
 {
-  "version": "0.41.0",
+  "version": "0.44.0",
   "sha256_lf": {
-    "tx_eye.h": "a2d59aa5b2d04ddbf781dd390182ac16b366bbd1b700ddb8fba9a2bde8e5db3d",
+    "tx_eye.h": "82006fc290ebc9d9867f0647f5c99e8d549ae02d72de2a2408df2266440f8e52",
     "tx_eye_status.h": "48ad185ca2f32eed71a0465c6c2740427c751b67107cf3db01b03262d11c422d",
     "txvr_consent.h": "a029599d9e4acc75c8fd67464d1f2818d0f7fe0270a14258c0afdf737b44eebf",
     "txvr_controls.h": "6f3c0b4034b0839658b6223e6712b5fb01d63722911504101accdcf2905abb26",
