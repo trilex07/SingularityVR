@@ -1,3 +1,8 @@
+## 2027-01-02 Core 0.28.0 OpenXR startup - L1_PASS
+
+The x86 startup policy and real loader test passed with a fake runtime.
+No installation or game launch. Verify Virtual Desktop with the headset.
+
 ## 2027-01-02 Core 0.27.0 resolution control - L1_PASS
 
 Open DISPLAY NIS/OLED > RESOLUTION. Point and drag the 31-stop rail or use

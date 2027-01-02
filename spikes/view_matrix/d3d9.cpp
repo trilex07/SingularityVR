@@ -5069,8 +5069,8 @@ static bool XrStartFailed(bool instanceCreated, bool systemChoice, XrResult resu
     return false;
 }
 bool InitXR() {
-    const std::wstring runtimeManifest = g_xrRuntimeSelection.Apply(g_xrStart, g_xrStart.Attempts() ? xr_start::OtherRuntimes() : std::vector<xr_start::Runtime>{});
-    if (!runtimeManifest.empty()) Log("XR start: trying another registered runtime: %ls", runtimeManifest.c_str());
+    const std::wstring runtimeManifest = g_xrRuntimeSelection.Apply(g_xrStart, xr_start::OtherRuntimes());
+    if (!runtimeManifest.empty()) Log("XR start: trying another registered runtime: %ls", txvr::startup::leaf(runtimeManifest).data());
     const char* exts[] = { XR_KHR_D3D11_ENABLE_EXTENSION_NAME };
     // VirtualDesktopXR is OpenXR 1.0 only and rejects a 1.1 instance with -4.
     XrVersion versions[] = { XR_MAKE_VERSION(1,0,34), XR_CURRENT_API_VERSION };
