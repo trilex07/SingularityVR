@@ -215,6 +215,7 @@ static void BuildTmdAssemblyC(float C[4][4]);
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include "xr_start_retry.h"
+#include "txvr_start_reason.h"
 
 #include "MinHook.h"
 // VFX host AFTER windows.h/NOMINMAX: vfx_host.h pulls <windows.h> itself, and
@@ -5064,8 +5065,9 @@ static bool XrStartFailed(bool instanceCreated, bool systemChoice, XrResult resu
     g_xrStart.Failed(instanceCreated, systemChoice, GetTickCount64());
     const unsigned n = g_xrStart.Attempts();
     if (n <= 5 || n % 10 == 0 || !g_xrStart.Pending())
-        Log("XR start attempt %u: %s (%d). %s", n, instanceCreated ? "runtime found, no headset yet" : "no OpenXR instance",
-            (int)result, g_xrStart.Pending() ? "Trying again" : "Giving up, restart the game with the headset connected");
+        Log("XR start attempt %u: step=%s result=%d (%s). %s", n, instanceCreated ? "xrGetSystem" : "xrCreateInstance",
+            (int)result, txvr::startup::reason(result), g_xrStart.Pending() ? "Trying again" :
+            result == XR_ERROR_FORM_FACTOR_UNAVAILABLE ? "Connect the headset and restart the game" : "VR stopped, include this line in your report");
     return false;
 }
 bool InitXR() {
@@ -5145,13 +5147,22 @@ bool InitXR() {
     }
 
     PFN_xrGetD3D11GraphicsRequirementsKHR pfn = nullptr;
-    xrGetInstanceProcAddr(g_xrInstance, "xrGetD3D11GraphicsRequirementsKHR", (PFN_xrVoidFunction*)&pfn);
-    if (!pfn) return false;
+    r = xrGetInstanceProcAddr(g_xrInstance, "xrGetD3D11GraphicsRequirementsKHR", (PFN_xrVoidFunction*)&pfn);
+    const auto stop = [](const char* step, XrResult code) {
+        Log("[XRStart] VR stopped: step=%s result=%d (%s)", step, (int)code, txvr::startup::reason(code));
+        return false;
+    };
+    if (!pfn) return stop("xrGetInstanceProcAddr (D3D11 requirements)", XR_FAILED(r) ? r : XR_ERROR_FUNCTION_UNSUPPORTED);
     XrGraphicsRequirementsD3D11KHR req{ XR_TYPE_GRAPHICS_REQUIREMENTS_D3D11_KHR };
-    if (XR_FAILED(pfn(g_xrInstance, g_xrSystem, &req))) return false;
+    r = pfn(g_xrInstance, g_xrSystem, &req);
+    if (XR_FAILED(r)) return stop("xrGetD3D11GraphicsRequirementsKHR", r);
 
     IDXGIFactory1* fac = nullptr;
-    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void**)&fac))) return false;
+    const HRESULT factoryResult = CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void**)&fac);
+    if (FAILED(factoryResult)) {
+        Log("[XRStart] VR stopped: CreateDXGIFactory1 failed (0x%08X), cannot list graphics adapters", (unsigned)factoryResult);
+        return false;
+    }
     IDXGIAdapter1* ad = nullptr; IDXGIAdapter1* chosen = nullptr;
     for (UINT i = 0; fac->EnumAdapters1(i, &ad) != DXGI_ERROR_NOT_FOUND; ++i) {
         DXGI_ADAPTER_DESC1 d{}; ad->GetDesc1(&d);
@@ -5160,10 +5171,12 @@ bool InitXR() {
         ad->Release();
     }
     fac->Release();
-    if (!chosen) return false;
+    if (!chosen) { Log("[XRStart] VR stopped: no graphics adapter matches the headset GPU"); return false; }
     D3D_FEATURE_LEVEL lv[] = { D3D_FEATURE_LEVEL_11_0 }, got{};
-    if (FAILED(D3D11CreateDevice(chosen, D3D_DRIVER_TYPE_UNKNOWN, nullptr,
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT, lv, 1, D3D11_SDK_VERSION, &g_dev11, &got, &g_ctx11))) {
+    const HRESULT deviceResult = D3D11CreateDevice(chosen, D3D_DRIVER_TYPE_UNKNOWN, nullptr,
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT, lv, 1, D3D11_SDK_VERSION, &g_dev11, &got, &g_ctx11);
+    if (FAILED(deviceResult)) {
+        Log("[XRStart] VR stopped: D3D11CreateDevice failed (0x%08X) on the headset GPU", (unsigned)deviceResult);
         chosen->Release(); return false;
     }
     chosen->Release();
@@ -5172,12 +5185,14 @@ bool InitXR() {
     bind.device = g_dev11;
     XrSessionCreateInfo sci{ XR_TYPE_SESSION_CREATE_INFO };
     sci.next = &bind; sci.systemId = g_xrSystem;
-    if (XR_FAILED(xrCreateSession(g_xrInstance, &sci, &g_xrSession))) return false;
+    r = xrCreateSession(g_xrInstance, &sci, &g_xrSession);
+    if (XR_FAILED(r)) return stop("xrCreateSession", r);
 
     XrReferenceSpaceCreateInfo rs{ XR_TYPE_REFERENCE_SPACE_CREATE_INFO };
     rs.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
     rs.poseInReferenceSpace.orientation.w = 1.0f;
-    if (XR_FAILED(xrCreateReferenceSpace(g_xrSession, &rs, &g_xrSpace))) return false;
+    r = xrCreateReferenceSpace(g_xrSession, &rs, &g_xrSpace);
+    if (XR_FAILED(r)) return stop("xrCreateReferenceSpace", r);
 
     // Must happen before the first xrSyncActions, and xrAttachSessionActionSets can only ever be
     // called once for a session - so this is the only place it can go. A failure here disables
