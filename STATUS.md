@@ -1,3 +1,17 @@
+## 2027-01-02 Core 0.19.0 first-run profile menu - L1_PASS
+
+The Katorga panel asks independently about gaze calibration and controls on a stable main or pause screen.
+Use the movement stick and menu select, or point and pull the weapon trigger. Back defers unanswered
+questions for this session. Stick swap applies immediately. LeftHanded is saved for the next launch so
+the weapon and OpenXR bindings move together. No player file is changed without a positive choice.
+
+MSVC x86 host tests passed for settings-panel (14208 UV hits), left-handed-layout, xr-binding-profiles
+and profile-panel, plus nine Python wiring checks. The new fixture uses temporary settings to test stale
+draws, held inputs, failed replacement, unrelated settings, independent answers and relaunch.
+Check the review branch build manifest for L2 provenance. No Steam deployment, L3 or headset run.
+Physical follow-up: hold the trigger through the first question, release, choose with the stick while
+pointing at the opposite row, then check both controllers and the saved hand after relaunch.
+
 ## 2026-12-25 left-handed mode in the simulator (xrsim, not PHYSICALLY_VERIFIED)
 
 Real game, both eyes inspected, options off and on. Off is unchanged. On: gun, menu ray, fire, hits, TMD, reload, wheel and

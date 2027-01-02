@@ -142,3 +142,9 @@ spikes/view_matrix/build.ps1:67  if (Test-Path $txfgLib) {
 2026-12-28 input and menu pass changes the menu layer and input gates only. No XR lifecycle or swapchain retry changes.
 2026-12-28 valid19 restored the game with protected_changed empty. The native Age activation succeeded with grip held. Physical headset acceptance remains open.
 2026-12-30 v20 extends LOCAL menu presentation only. No XR lifecycle or swapchain changes. Tests cover held Age retries and exact sleeve slots.
+
+2027-01-02 Core profile review for d3d9.cpp. SV-01 and SV-02 retain the restart and swapchain fixes.
+SV-04 retains the existing binding tables and simple controller opt-in (x86 registry fixture passed).
+SV-05 retains bounded trace logging. The new list runs on menu input, with no disk access from drawing.
+SV-03, SV-06 and SV-07 stay open. The change does not edit PumpXR, swapchain acquisition, waits, release
+or GPU fences. SV-08 and SV-09 stay open. This build requires evidence of the pinned TXRFG link.
