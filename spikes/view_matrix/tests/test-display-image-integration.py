@@ -1,4 +1,4 @@
-"""Offline wiring regression for the five-row DISPLAY IMAGE page and XR pipeline."""
+"""Offline wiring regression for the ten-row DISPLAY IMAGE page and XR pipeline."""
 from pathlib import Path
 import re
 
@@ -6,15 +6,19 @@ root = Path(__file__).resolve().parents[1]
 cpp = (root / "d3d9.cpp").read_text(encoding="utf-8")
 oled = (root / "oled_grading.h").read_text(encoding="utf-8")
 
-page = "{ PR_NIS_SHARPEN, PR_NIS_STRENGTH, PR_OLED_PRESET, PR_TEXTURES, PR_BACK }"
+page = "{ PR_RESOLUTION, PR_NIS_SHARPEN, PR_NIS_STRENGTH, PR_OLED_PRESET, PR_TEXTURES, PR_GAZE_WHEEL, PR_GAZE_NIS, PR_STEREO_CINEMA, PR_GOTO_OPT, PR_BACK }"
 assert page in cpp
+assert "if (ch == '%') return 59;" in cpp and "// %" in cpp
+assert 'WritePrivateProfileStringA("Upscaling","RenderScale",value,path)' in cpp
+assert 'resolutionpanel::Track(left,px)' in cpp and 'resolutionpanel::Hit(' in cpp
+assert 'g_panelScale.choose(pct)' in cpp and 'g_panelScale.step(dir)' in cpp
 assert "PR_VFXLOOK, PR_GOTO_NIS, PR_BACK" in cpp
 counts = re.search(r"kPageCount\[kPanelPages\]\s*=\s*\{([^}]+)\}", cpp)
 assert counts
 counts = [int(v.strip()) for v in counts[1].split(',')]
-assert len(counts) == 13 and counts[12] == 5  # unrelated pages may gain controls
+assert len(counts) == 14 and counts[12] == 10  # unrelated pages may gain controls
 assert "g_panelImageParent=g_panelPage; g_panelPage=12" in cpp
-assert "g_panelPage == 12 ? g_panelImageParent : 0" in cpp
+assert "g_panelPage == 12 ? g_panelImageParent : g_panelPage == 13 ? g_panelOptParent : 0" in " ".join(cpp.split())
 assert 'WritePrivateProfileStringA("OLED", "Preset", v, path)' in cpp
 assert 'WritePrivateProfileStringA("Upscaling", "Mode"' in cpp
 assert 'WritePrivateProfileStringA("Upscaling", "Sharpness"' in cpp

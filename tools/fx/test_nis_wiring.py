@@ -30,7 +30,8 @@ class Wiring(unittest.TestCase):
         rows = re.findall(r'\{([^}]+)\}', pages)
         counts = [int(x) for x in re.search(r'kPageCount\[kPanelPages\]\s*=\s*\{([^}]+)',
                                            SOURCE).group(1).split(',')]
-        self.assertEqual(len(rows), 13)
+        self.assertEqual(len(rows), 14)
+        self.assertIn("PR_RESOLUTION", rows[12])
         self.assertEqual([len(re.findall(r'PR_\w+', row)) for row in rows], counts)
         self.assertLessEqual(max(counts), 13)
         self.assertIn('page != 12', SOURCE)

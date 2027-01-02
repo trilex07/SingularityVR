@@ -245,6 +245,7 @@ static XrTime g_hotPredictedDisplayTime = 0;
 #endif
 #include "async_log.h"
 #include "vr_session_recorder.h"
+#include "resolution_panel.h"
 #include "nis_upscale.h"   // research/nvidia-vr-upscaling: pure mode/resolution math (no D3D)
 #include <intrin.h>       // _ReturnAddress, for the XInput caller census
 
@@ -597,6 +598,9 @@ UINT g_autoResW = 0, g_autoResH = 0;
 // (full recommended) size at injection time - the cache always holds full.
 static float g_nisRenderScaleF = 1.0f;
 bool g_autoResInjected = false;
+static bool g_explicitResolution = false;
+static resolutionpanel::Selection g_panelScale;
+static bool PanelScaleLocked(){ return g_autoResMode!=1 || g_explicitResolution; }
 char  g_cmdLineA[1024]{};
 WCHAR g_cmdLineW[1024]{};
 
@@ -626,7 +630,7 @@ bool BuildAutoCmdLine(const char* orig) {
     // engine parsing two, and whichever it picked would silently override a deliberate choice.
     if (HasResArg(orig)) return false;
 
-    // research/nvidia-vr-upscaling: RenderScale shrinks the UE3 source here -
+    // research/nvidia-vr-upscaling: RenderScale sizes the UE3 source here -
     // the ONLY place that changes what the engine renders. NIS then
     // reconstructs to the recommended output on the D3D11 bridge. Same
     // normalized scale on both axes (no distortion); SBS width stays a
@@ -5125,6 +5129,17 @@ bool InitXR() {
                 Log("  => for side-by-side stereo, launch the game with:"
                     "  -ResX=%u -ResY=%u -windowed", g_recEyeW * 2, g_recEyeH);
                 CacheAutoResolution(g_recEyeW * 2, g_recEyeH);
+                // The native stereo path submits the full packed width for each eye.
+                // Keep the cache unscaled, even when this session uses NIS.
+                if (viewCount == 2) {
+                    XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
+                    const auto smaller=[](UINT a,UINT b){return !a?b:!b?a:(a<b?a:b);};
+                    if(XR_SUCCEEDED(xrGetSystemProperties(g_xrInstance,g_xrSystem,&props)))
+                        g_panelScale.limit.store(resolutionpanel::Ceiling(g_recEyeW,g_recEyeH,
+                            smaller(vcv[0].maxImageRectWidth,vcv[1].maxImageRectWidth),
+                            smaller(vcv[0].maxImageRectHeight,vcv[1].maxImageRectHeight),
+                            props.graphicsProperties.maxSwapchainImageWidth,props.graphicsProperties.maxSwapchainImageHeight));
+                }
             }
         }
     }
@@ -7318,7 +7333,7 @@ volatile LONG g_captureRequested=0;
 // asked it off until the menu/hand round lands. Default 0.
 volatile LONG g_frameSpikeReport=0;
 void UpdateVrUiPointer(float weaponTrigger,bool available);
-bool VrPanelHitNormalized(LONG u, LONG v, int* rowIndex);
+bool VrPanelHitNormalized(LONG u, LONG v, int* rowIndex, int* percent=nullptr);
 void CaptureVrMenuTarget(IDirect3DDevice9* dev);
 void DrawVrMenuPointer(IDirect3DDevice9* dev);
 void ReleaseVrMenuResources(bool menuFocusTransition=false);
@@ -8465,7 +8480,7 @@ enum { PR_ENABLEVR = 0, PR_CUTSCENEVIEW, PR_CINEMAMATTE, PR_AIMMETHOD, PR_MOVEDI
        PR_OLED_PRESET,
        PR_WRIST_FLEX, PR_WHEEL_PICK, PR_EYE_HEIGHT, PR_VEST, PR_HAPTICS, PR_HAPTIC_LEVEL, PR_GAZE_WHEEL, PR_GAZE_NIS, PR_STEREO_CINEMA,
        PR_GOTO_OPT, PR_TXFG_PROFILE, PR_TXFG_FRAMEGEN, PR_TXFG_CROSSGPU,
-       PR_TXFG_BUDGET, PR_TXFG_STATUS, PR_TXFG_RESTORE, PR_DLAA, PR_DLAA_HIGH, PR_DLAA_FOCUS, PR_DLAA_AREA }; // append only
+       PR_TXFG_BUDGET, PR_TXFG_STATUS, PR_TXFG_RESTORE, PR_DLAA, PR_DLAA_HIGH, PR_DLAA_FOCUS, PR_DLAA_AREA, PR_RESOLUTION }; // append only
 
 // ---- ⭐ run 165: pages, because eleven rows is a list you scroll rather than read ----
 //
@@ -8564,11 +8579,11 @@ const uint8_t kPageRows[kPanelPages][kPanelRowsMax] = {
     { PR_TUT_POLISH, PR_TUT_ENGLISH, PR_BACK },
     { PR_TUT_STEP, PR_TUT_LINE1, PR_TUT_LINE2, PR_TUT_LINE3, PR_TUT_LINE4,
       PR_TUT_PREVIOUS, PR_TUT_NEXT, PR_TUT_LANGUAGE, PR_TUT_BACK },
-    { PR_NIS_SHARPEN, PR_NIS_STRENGTH, PR_OLED_PRESET, PR_TEXTURES, PR_GAZE_WHEEL, PR_GAZE_NIS, PR_STEREO_CINEMA, PR_GOTO_OPT, PR_BACK },
+    { PR_RESOLUTION, PR_NIS_SHARPEN, PR_NIS_STRENGTH, PR_OLED_PRESET, PR_TEXTURES, PR_GAZE_WHEEL, PR_GAZE_NIS, PR_STEREO_CINEMA, PR_GOTO_OPT, PR_BACK },
     { PR_TXFG_PROFILE, PR_TXFG_FRAMEGEN, PR_TXFG_CROSSGPU, PR_TXFG_BUDGET, PR_TXFG_STATUS, PR_DLAA, PR_DLAA_HIGH, PR_DLAA_FOCUS, PR_DLAA_AREA, PR_TXFG_RESTORE, PR_BACK },
 };
 // ADVANCED lost MENU CAM in run 180 and gained WEAPON FX in 181; DISPLAY gained MUZZLE FX in 189.
-const int kPageCount[kPanelPages] = { 13, 13, 5, 13, 10, 7, 13, 6, 8, 6, 3, 9, 9, 11 };
+const int kPageCount[kPanelPages] = { 13, 13, 5, 13, 10, 7, 13, 6, 8, 6, 3, 9, 10, 11 };
 
 // Width per page, so a two-row sub-page is not as wide as the root. Sized to the longest row/title/
 // footer the page can display, not to what it happens to show now - that is what keeps the box from
@@ -8577,7 +8592,7 @@ const int kPageCount[kPanelPages] = { 13, 13, 5, 13, 10, 7, 13, 6, 8, 6, 3, 9, 9
 // plate. The widest settings strings are "AIM METHOD MOTION CONTROLLER" and
 // "MOVE DIRECTION HAND (NO TRACKING)".
 // ⭐ run 249: TMD BONES is 30 for "BONE MODE      NUDGE (find it)", its longest reachable value.
-const int kPageCols[kPanelPages] = { 34, 35, 30, 33, 32, 30, 30, 30, 30, 32, 30, 40, 34, 36 };
+const int kPageCols[kPanelPages] = { 34, 35, 30, 33, 32, 30, 30, 30, 30, 32, 30, 40, 40, 36 };
 const char* kPageName[kPanelPages] = { "VR SETTINGS", "CONTROLLER", "COMFORT", "DISPLAY",
                                        "ADVANCED", "WEAPON ALIGN", "TMD ALIGN",
                                        "TMD BONES", "TMD MESH", "HANDS", "LANGUAGE / JEZYK",
@@ -8612,6 +8627,14 @@ inline const char* PanelPageTitle(int page) {
     return kPageName[page];
 }
 inline const char* PanelPageFooter(int page) {
+    if(page==12 && g_panelRow==0){
+        const bool pl=PolishLocalization::PL().IsPolishEnabled();
+        if(g_explicitResolution)return pl?"ROZMIAR USTAWIONY PRZEZ -RESX":"SIZE OVERRIDDEN BY -RESX";
+        if(g_autoResMode!=1)return pl?"W\xC5\x81\xC4\x84""CZ AUTORESOLUTION W INI":"ENABLE AUTORESOLUTION IN INI";
+        if(g_panelScale.limit.load()<200 && g_panelScale.percent.load()>=g_panelScale.limit.load())
+            return pl?"LIMIT OPENXR   PO RESTARCIE":"OPENXR LIMIT   RESTART TO APPLY";
+        return pl?"PRZECI\xC4\x84GNIJ   ZAMKNIJ I URUCHOM GR\xC4\x98":"DRAG   CLOSE AND RESTART GAME";
+    }
     if (g_vrSettingsMinimal) return g_leftHanded ? "LASER + L2 SELECT   TRIANGLE BACK" : "LASER + R2 SELECT   O BACK";
     if (page == 10) return g_leftHanded ? "LEFT STICK MOVE   L2 SELECT" : "LEFT STICK MOVE   R2 SELECT";
     if (page == 11) return VrTutorialLanguage() == vrtutorial::Language::Polish
@@ -8710,6 +8733,11 @@ inline int OffHand() { return handedness::Off(g_leftHanded!=0); }
 void PanelSaveRow(int rowId, const char* path) {
     char v[32];
     switch (rowId) {
+        case PR_RESOLUTION:
+            if(!PanelScaleLocked() && !g_panelScale.save([&](const char* value){
+                return WritePrivateProfileStringA("Upscaling","RenderScale",value,path)!=0;
+            }))Log("VR panel: RenderScale save failed");
+            return;
         case PR_NIS_SHARPEN:
             WritePrivateProfileStringA("Upscaling", "Mode",
                 nis_upscale::ModeName((nis_upscale::Mode)Rd(g_nis.mode)), path); return;
@@ -9073,6 +9101,10 @@ void PanelSave() {
 // the value column carries the explanation instead.
 void PanelRowText(int row, char* out, size_t cap) {
     switch (row) {
+        case PR_RESOLUTION:
+            _snprintf_s(out,cap,_TRUNCATE,"%s %3d%%",
+                PolishLocalization::PL().IsPolishEnabled()?"ROZDZIELCZO\xC5\x9A\xC4\x86":"RESOLUTION",g_panelScale.percent.load());
+            break;
         case PR_GOTO_NIS:
             _snprintf_s(out, cap, _TRUNCATE, "%s...",
                 PolishLocalization::PL().IsPolishEnabled() ? "OBRAZ NIS/OLED" : "DISPLAY NIS/OLED"); break;
@@ -9604,6 +9636,9 @@ void PanelRowText(int row, char* out, size_t cap) {
 
 void PanelAdjust(int row, int dir) {
     switch (row) {
+        case PR_RESOLUTION:
+            if(!PanelScaleLocked() && g_panelScale.step(dir))g_panelDirty=true;
+            return;
         case PR_GOTO_NIS: g_panelImageParent=g_panelPage; g_panelPage=12; g_panelRow=0; return;
         case PR_GOTO_OPT: g_panelOptParent=g_panelPage; g_panelPage=13; g_panelRow=0; return;
         case PR_TXFG_PROFILE: {
@@ -12677,6 +12712,8 @@ void SyncXRInput(XrTime displayTime) {
         }
     }
     static settingspanel::Click panelClick;
+    static bool scaleHeld=false;
+    if(!Rd(g_panelOpen)||offer.paint.load()||g_panelPage!=12)scaleHeld=false;
     if(offer.paint.load()){
         panelClick.Update(false,false);
         const bool fire=ReadPanelTrigger(g_actFire,pollOff)>.5f;
@@ -12747,18 +12784,23 @@ void SyncXRInput(XrTime displayTime) {
         const bool panelPointerPressed = panelClick.Update(true, panelPointerHeld);
         UpdateVrUiPointer(panelPointerHeld ? 1.0f : 0.0f, true);
         InterlockedExchange(&g_vrUiDown, panelPointerHeld ? 1 : 0);
+        bool scaleContact=false;
         if (Rd(g_vrUiValid)) {
-            int hitRow = -1;
+            int hitRow=-1,pct=0;
             LONG pointerU=500000,pointerV=500000;ReadVrUiPair(pointerU,pointerV);
-            if (VrPanelHitNormalized(pointerU, pointerV, &hitRow)) {
+            if (VrPanelHitNormalized(pointerU, pointerV, &hitRow, &pct)) {
                 g_panelRow = hitRow;
-                if (panelPointerPressed) {
-                    const int id = PanelRowId(hitRow);
+                const int id=PanelRowId(hitRow);
+                if(id==PR_RESOLUTION){
+                    scaleContact=pct && panelPointerHeld && !PanelScaleLocked() && (panelPointerPressed || scaleHeld);
+                    if(scaleContact && g_panelScale.choose(pct))g_panelDirty=true;
+                }else if (panelPointerPressed) {
                     PanelAdjust(id, +1);
                     Log("VR settings laser click: row=%d id=%d", hitRow, id);
                 }
             }
         }
+        scaleHeld=scaleContact;
         RecordVrSample(panelLt, panelRt, panelX, panelY, 0.0f, 0.0f);
         ClearPad();
         return;                                     // no turning, no walking, no buttons
@@ -14296,7 +14338,8 @@ void UpdateFromHeadset(IDirect3DDevice9* gameDev) {
         InterlockedCompareExchange(&g_nis.mode, 0, 0) != 0) {
         UINT fbW = g_srcW / 2, fbH = g_srcH;
         NisBridge_OutputEye(&g_nis, g_recEyeW, g_recEyeH, fbW, fbH, &nisOutW, &nisOutH);
-        nisFrame = nisOutW && nisOutH;
+        // Supersampled sources cannot use an upscaler as a downsampler.
+        nisFrame = nisOutW >= fbW && nisOutH >= fbH && fbW && fbH;
         if (nisFrame && !g_nis.rt.ready && !g_nis.rt.failedOnce) {
             wchar_t hlsl[MAX_PATH] = {};
             NisBridge_HlslPath(hlsl, _countof(hlsl));
@@ -30059,6 +30102,7 @@ static const unsigned char kFont[][kGlyphH] = {
     {0x01,0x02,0x02,0x04,0x08,0x08,0x10},               // /
     {0x00,0x00,0x1F,0x00,0x1F,0x00,0x00},               // =
     {0x00,0x0C,0x0C,0x00,0x04,0x08,0x00},               // ;
+    {0x19,0x1A,0x02,0x04,0x08,0x0B,0x13},               // %
 };
 
 static int GlyphIndex(char ch) {
@@ -30079,6 +30123,7 @@ static int GlyphIndex(char ch) {
     if (ch == '/') return 56;
     if (ch == '=') return 57;
     if (ch == ';') return 58;
+    if (ch == '%') return 59;
     // ⚠️ Falling through here draws a SPACE, which is indistinguishable from the character having
     // been left out of the string. That cost two invisible arrows and a missing pair of asterisks
     // before anyone noticed. Add the glyph rather than assuming the text was wrong.
@@ -30758,6 +30803,26 @@ static void DrawVrPanel(IDirect3DDevice9* dev) {
     }
     ClearRects(dev, r, n, D3DCOLOR_XRGB(236, 244, 252));
     const int bodyRects = n;
+    if(!card.bits && g_panelPage==12){
+        const int stop=(g_panelScale.percent.load()-50+2)/5;
+        const int cap=g_panelScale.limit.load();
+        const int cy=y0+lh*2+4*px;
+        for(int pass=0;pass<3;++pass){
+            n=0;
+            for(int eye=0;eye<eyes;++eye){
+                const int left=int(eye*halfW+halfW/2)-boxW/2;
+                const auto rail=resolutionpanel::Track(left,px);
+                for(int k=0;k<rail.count;++k){
+                    const int color=PanelScaleLocked()||rail.percent(k)>cap?0:k==stop?2:k<stop?1:0;
+                    if(color!=pass)continue;
+                    const int h=px*(k==stop?4:k%10==0?3:2);
+                    r[n++]={rail.edge(k),cy-h,rail.edge(k+1)-px,cy+h};
+                }
+            }
+            if(n)ClearRects(dev,r,n,pass==2?D3DCOLOR_XRGB(255,191,83):
+                pass==1?D3DCOLOR_XRGB(111,198,193):D3DCOLOR_XRGB(79,98,105));
+        }
+    }
     n = 0;
     for (int eye = 0; eye < eyes; ++eye) {
         const int x0 = (int)(eye * halfW + halfW / 2) - boxW / 2;
@@ -30804,7 +30869,7 @@ static void DrawVrPanel(IDirect3DDevice9* dev) {
 // Hit-test the exact pixel geometry used by DrawVrPanel.  Keeping this math
 // beside the renderer avoids the old hard-coded 1920x1080/menu assumptions and
 // keeps pointer clicks correct for mono and SBS backbuffers.
-bool VrPanelHitNormalized(LONG uInt, LONG vInt, int* rowIndex) {
+bool VrPanelHitNormalized(LONG uInt, LONG vInt, int* rowIndex, int* percent) {
     const int width=(int)Rd(g_panelBackW),height=(int)Rd(g_panelBackH);
     if (!rowIndex || !width || !height || !Rd(g_panelOpen)) return false;
     const bool dup = Rd(g_dupDraws) != 0;
@@ -30829,6 +30894,8 @@ bool VrPanelHitNormalized(LONG uInt, LONG vInt, int* rowIndex) {
     if(!settingspanel::EyeUv(u,v,g_vrMenuPanel.plane.inset,screenU,screenV))return false;
     const int hit=settingspanel::RowAt(layout,height,screenU,screenV);
     if(hit<0)return false;
+    if(percent && !card.bits && PanelRowId(hit)==PR_RESOLUTION)
+        *percent=resolutionpanel::Hit(int(screenU*layout.half),layout.half/2-layout.width/2,layout.px);
     *rowIndex=hit;return true;
 }
 
@@ -40005,6 +40072,7 @@ void LoadIniSettings() {
         float frs = nis_upscale::ClampRenderScale((float)strtod(rs, nullptr));
         float fos = nis_upscale::ClampOutputScale((float)strtod(os, nullptr));
         float fsh = nis_upscale::ClampSharpness((float)strtod(sh, nullptr));
+        g_panelScale.load(frs);
         g_nisRenderScaleF = frs;   // keep DllMain-time read and this one in agreement
         g_nis.outputScale = fos;
         InterlockedExchange(&g_nis.sharpnessPct, (LONG)(fsh*100.f+0.5f));
@@ -40333,6 +40401,7 @@ void InstallAutoResolution() {
     char path[MAX_PATH]{};
     if (!IniPath(path)) return;
 
+    if(const char* args=GetCommandLineA())g_explicitResolution = HasResArg(args);
     g_autoResMode = GetPrivateProfileIntA("Render", "AutoResolution", 1, path);
     if (g_autoResMode != 1) { Log("auto-resolution: OFF by ini"); return; }
 
@@ -40371,6 +40440,7 @@ void InstallAutoResolution() {
     }
     // Build the string BEFORE enabling, so the hooks can never be live with nothing to hand back.
     LPSTR orig = g_origGetCmdA ? g_origGetCmdA() : nullptr;
+    g_explicitResolution = orig && HasResArg(orig);
     if (!BuildAutoCmdLine(orig)) {
         Log("auto-resolution: not injecting (%s)",
             (orig && HasResArg(orig)) ? "you passed -ResX yourself, which always wins"

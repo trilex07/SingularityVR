@@ -148,3 +148,9 @@ SV-04 retains the existing binding tables and simple controller opt-in (x86 regi
 SV-05 retains bounded trace logging. The new list runs on menu input, with no disk access from drawing.
 SV-03, SV-06 and SV-07 stay open. The change does not edit PumpXR, swapchain acquisition, waits, release
 or GPU fences. SV-08 and SV-09 stay open. This build requires evidence of the pinned TXRFG link.
+
+2027-01-02 Core 0.27.0 review. The Katorga display page saves RenderScale on
+close. The native source bypasses NIS when larger than its output. No change
+to the SV-01/02 restart and allocation handling, SV-04 bindings or SV-05 trace.
+SV-03 and SV-06 through SV-09 stay open. Runtime limits use a read-only system
+query. No new waits, release calls or changes to build.ps1.

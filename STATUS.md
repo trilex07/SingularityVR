@@ -1,3 +1,18 @@
+## 2027-01-02 Core 0.27.0 resolution control - L1_PASS
+
+Open DISPLAY NIS/OLED > RESOLUTION. Point and drag the 31-stop rail or use
+the movement stick, close the panel and restart. The 50-200% range applies to
+the cached full stereo recommendation. Explicit -ResX and AutoResolution=0
+keep priority. Manual RenderScale values survive unrelated menu changes.
+The slider respects known packed and per-view limits. NIS bypasses unsupported
+downscaling. OutputScale and the headset recommendation stay independent.
+
+Six x86 host tests passed including 310 rail contacts, save retry and 179 NIS
+checks. The display, NIS and settings wiring scripts passed. The offline
+3840x2160 stereo panel fixture uses synthetic row values and the base renderer,
+without optional remaster textures. Both eyes matched. Recheck with the
+production manifest for L2. No deployment, Steam, simulator or headset run.
+
 ## 2027-01-02 Core 0.19.0 first-run profile menu - L1_PASS
 
 The Katorga panel asks independently about gaze calibration and controls on a stable main or pause screen.

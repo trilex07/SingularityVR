@@ -63,7 +63,7 @@ inline float ClampSharpness(float v) {
 inline float ClampRenderScale(float v) {
     if (!(v == v)) return 1.0f;
     if (v < 0.5f) return 0.5f;
-    if (v > 1.0f) return 1.0f;
+    if (v > 2.0f) return 2.0f;
     return v;
 }
 
@@ -85,6 +85,11 @@ inline void ComputeRenderSBS(uint32_t recSbsW, uint32_t recH, float renderScale,
                              uint32_t* outW, uint32_t* outH) {
     float s = ClampRenderScale(renderScale);
     if (!recSbsW || !recH) { *outW = 0; *outH = 0; return; }
+    // Reduce both axes together at the maximum D3D texture dimension.
+    if (s > 1.0f) {
+        const auto longest = recSbsW > recH ? recSbsW : recH;
+        if (longest * s > 16384.f) s = 16384.f / longest;
+    }
     uint32_t w = (uint32_t)(recSbsW * s + 0.5f);
     uint32_t h = (uint32_t)(recH * s + 0.5f);
     w = AlignUp(w, 4);

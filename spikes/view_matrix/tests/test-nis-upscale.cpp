@@ -60,7 +60,8 @@ static void TestClamps() {
     CHECK(nis_upscale::ClampSharpness(1.0f) == 1.0f);
     CHECK(nis_upscale::ClampRenderScale(1.0f) == 1.0f);
     CHECK(nis_upscale::ClampRenderScale(0.2f) == 0.5f);   // floor
-    CHECK(nis_upscale::ClampRenderScale(1.5f) == 1.0f);   // ceiling
+    CHECK(nis_upscale::ClampRenderScale(1.5f) == 1.5f);
+    CHECK(nis_upscale::ClampRenderScale(2.5f) == 2.0f);   // ceiling
     CHECK(nis_upscale::ClampOutputScale(1.0f) == 1.0f);
     CHECK(nis_upscale::ClampOutputScale(0.5f) == 1.0f);   // never shrink swapchain
     CHECK(nis_upscale::ClampOutputScale(2.0f) == 1.5f);   // ceiling
