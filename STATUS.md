@@ -1,3 +1,15 @@
+## 2027-01-02 Core 0.41.0 controller guide - L1_PASS
+
+Open VR Settings > Tutorial / Samouczek. The guide and panel footer use
+active controller profiles, handedness, stick swap and reload layout.
+Native action hints follow the physical controller family when enabled.
+A disconnected controller gets generic names. No binding changes.
+
+Win32 test-controller-guide covers 5120 pages and both prompt adapters.
+The offline preview checked both eye halves on 48 pages. Verify the panel
+on Touch, Index and Sense hardware, including a hand change after restart.
+No Steam deployment, native game text capture or physical acceptance.
+
 ## 2027-01-02 Core 0.28.0 OpenXR startup - L1_PASS
 
 The x86 startup policy and real loader test passed with a fake runtime.

@@ -56,8 +56,11 @@ class SettingsPanelTests(unittest.TestCase):
         # Paths are checked action by action in test-xr-binding-profiles.cpp.
         for action, key in (("impulse", "Impulse"), ("ageyoung", "AgeYoung")):
             self.assertRegex(SOURCE, r'xrbind::Path\("%s"\),\s+"%s"' % (action, key))
-        self.assertIn('"L2: IMPULSE (LEFT TRIGGER)"', SOURCE)
-        self.assertIn('"LEFT SQUARE: AGE / RENOVATE"', SOURCE)
+        # test-controller-guide.cpp verifies actual left/right Sense and Index names.
+        self.assertIn("const auto off=GuideLayout().off(pl);", SOURCE)
+        self.assertIn('"%s  IMPULSE",off.trigger', SOURCE)
+        self.assertIn('"%s  AGE / RENOVATE",off.first', SOURCE)
+        self.assertIn('"%s  GRAVITY",off.grip', SOURCE)
         self.assertIn('case PR_TMD_HELP_IMPULSE: case PR_TMD_HELP_AGE: case PR_TMD_HELP_RULES:', SOURCE)
 
     def test_handedness_rows_are_reachable_in_both_menus(self):

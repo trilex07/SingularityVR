@@ -1,3 +1,11 @@
+## 2027-01-02 | Core 0.41.0 | SV-04 controller labels
+
+d3d9.cpp reads interaction profiles after successful synchronization on
+the XR owner. Localization reads an atomic copy. SV-04 remains DONE.
+Touch and Index suggestions and the optional simple fallback are unchanged.
+The binding contract and controller guide passed offline. Session recovery
+(SV-03), waits (SV-06/07) and build policy (SV-09) are separate open items.
+
 ## 2027-01-02 | Core 0.28.0 | OpenXR startup
 
 Use the registered 32-bit Virtual Desktop Streamer runtime if the known

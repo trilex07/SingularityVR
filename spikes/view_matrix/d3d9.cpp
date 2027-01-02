@@ -117,7 +117,8 @@ static unsigned g_startupTimeoutMs=5000,g_startupMinVisibleMs=3000;
 #include "input_remap.h"
 #include "prompt_tokens.h"
 #include "reload_controls.h"
-#include "vr_tutorial.h"
+#include "controller_guide.h"
+#include <atomic>
 #include "polish_localization.h"
 
 // view_matrix - Singularity VR mod, spike 9
@@ -4908,6 +4909,9 @@ static LONG g_cutsceneScreenDistanceMm=2000;
 static XrTime g_cinemaReferenceChangeTime=0;
 static bool g_eyePositionsValid=false;
 XrSystemId g_xrSystem   = XR_NULL_SYSTEM_ID;
+static bool g_sonyLabels=false;
+static std::atomic<txvr::hints::Pair> g_padNames{txvr::hints::Pair{}};
+
 ID3D11Device* g_dev11 = nullptr;
 ID3D11DeviceContext* g_ctx11 = nullptr;
 #include "txfg_runtime_state.h"
@@ -5062,6 +5066,8 @@ static xr_start::Selection g_xrRuntimeSelection;
 static bool XrStartFailed(bool instanceCreated, bool systemChoice, XrResult result) {
     if (g_xrInstance != XR_NULL_HANDLE) { xrDestroyInstance(g_xrInstance); g_xrInstance = XR_NULL_HANDLE; }
     g_xrSystem = XR_NULL_SYSTEM_ID;
+    g_sonyLabels=false;
+    g_padNames.store({});
     g_xrStart.Failed(instanceCreated, systemChoice, GetTickCount64());
     const unsigned n = g_xrStart.Attempts();
     if (n <= 5 || n % 10 == 0 || !g_xrStart.Pending())
@@ -5136,11 +5142,13 @@ bool InitXR() {
                 if (viewCount == 2) {
                     XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
                     const auto smaller=[](UINT a,UINT b){return !a?b:!b?a:(a<b?a:b);};
-                    if(XR_SUCCEEDED(xrGetSystemProperties(g_xrInstance,g_xrSystem,&props)))
+                    if(XR_SUCCEEDED(xrGetSystemProperties(g_xrInstance,g_xrSystem,&props))){
+                        g_sonyLabels=txeye::identify(props.systemName)==txeye::Device::Sony;
                         g_panelScale.limit.store(resolutionpanel::Ceiling(g_recEyeW,g_recEyeH,
                             smaller(vcv[0].maxImageRectWidth,vcv[1].maxImageRectWidth),
                             smaller(vcv[0].maxImageRectHeight,vcv[1].maxImageRectHeight),
                             props.graphicsProperties.maxSwapchainImageWidth,props.graphicsProperties.maxSwapchainImageHeight));
+                    }
                 }
             }
         }
@@ -8636,12 +8644,20 @@ inline vrtutorial::Language VrTutorialLanguage() {
 }
 inline int VrTutorialStep() { return InterlockedCompareExchange(&g_vrTutorialStep, 0, 0); }
 inline const char* PanelPageTitle(int page) {
-    if (page == 10) return "LANGUAGE / JEZYK";
+    if (page == 10) return "LANGUAGE / J\304\230ZYK";
     if (page == 11) return VrTutorialLanguage() == vrtutorial::Language::Polish
         ? "SAMOUCZEK" : "TUTORIAL";
     return kPageName[page];
 }
-inline const char* PanelPageFooter(int page) {
+extern volatile LONG g_swapSticks;
+static unsigned GuideOverrides();
+inline svrguide::Layout GuideLayout(){
+    const unsigned manuals=(g_nextReload[0]?1u:0u)|((g_centurionReload&&g_centurionConfig.cylinderGestures)?2u:0u)|
+        (g_nextReload[1]?4u:0u)|(g_nextReload[2]?8u:0u);
+    return {g_padNames.load(),g_leftHanded!=0,Rd(g_swapSticks)!=0,g_reloadControlLayout!=0,
+        Rd(g_wwPickSource)!=0,Rd(g_gazeEnabled)&&Rd(g_gazeWheel),manuals,GuideOverrides()};
+}
+inline const char* PanelPageFooter(int page,char (&buffer)[96]) {
     if(page==12 && g_panelRow==0){
         const bool pl=PolishLocalization::PL().IsPolishEnabled();
         if(g_explicitResolution)return pl?"ROZMIAR USTAWIONY PRZEZ -RESX":"SIZE OVERRIDDEN BY -RESX";
@@ -8650,12 +8666,9 @@ inline const char* PanelPageFooter(int page) {
             return pl?"LIMIT OPENXR   PO RESTARCIE":"OPENXR LIMIT   RESTART TO APPLY";
         return pl?"PRZECI\xC4\x84GNIJ   ZAMKNIJ I URUCHOM GR\xC4\x98":"DRAG   CLOSE AND RESTART GAME";
     }
-    if (g_vrSettingsMinimal) return g_leftHanded ? "LASER + L2 SELECT   TRIANGLE BACK" : "LASER + R2 SELECT   O BACK";
-    if (page == 10) return g_leftHanded ? "LEFT STICK MOVE   L2 SELECT" : "LEFT STICK MOVE   R2 SELECT";
-    if (page == 11) return VrTutorialLanguage() == vrtutorial::Language::Polish
-        ? (g_leftHanded ? "LEWA GALKA L2 WYBIERZ TROJKAT WSTECZ" : "LEWA GALKA R2 WYBIERZ O WSTECZ")
-        : (g_leftHanded ? "LEFT STICK MOVE L2 SELECT TRIANGLE BACK" : "LEFT STICK MOVE R2 SELECT O BACK");
-    return "LEFT STICK   HOLD Y TO CLOSE";
+    const bool pl=page==11?VrTutorialLanguage()==vrtutorial::Language::Polish:PolishLocalization::PL().IsPolishEnabled();
+    GuideLayout().footer(buffer,pl);
+    return buffer;
 }
 inline int PanelRowCount() { return PanelCountForPage(g_panelPage); }
 inline int PanelRowId(int i) {
@@ -9309,12 +9322,15 @@ void PanelRowText(int row, char* out, size_t cap) {
             _snprintf_s(out, cap, _TRUNCATE, "TMD PITCH  %+.1f", Rd(g_tmdPitchTenths) / 10.0f); break;
         case PR_TMDROLL:
             _snprintf_s(out, cap, _TRUNCATE, "TMD ROLL   %+.1f", Rd(g_tmdRollTenths) / 10.0f);  break;
-        case PR_TMD_HELP_IMPULSE:
-            _snprintf_s(out, cap, _TRUNCATE, "%s",g_leftHanded?"R2: IMPULSE (RIGHT TRIGGER)":"L2: IMPULSE (LEFT TRIGGER)"); break;
-        case PR_TMD_HELP_AGE:
-            _snprintf_s(out, cap, _TRUNCATE, "%s",g_leftHanded?"RIGHT CROSS: AGE / RENOVATE":"LEFT SQUARE: AGE / RENOVATE"); break;
-        case PR_TMD_HELP_RULES:
-            _snprintf_s(out, cap, _TRUNCATE, g_tmdGravityGrip?"L1: GRAVITY (FREE LEFT GRIP)":"POWERS / ENERGY: GAME RULES"); break;
+        case PR_TMD_HELP_IMPULSE: case PR_TMD_HELP_AGE: case PR_TMD_HELP_RULES: {
+            const bool pl=PolishLocalization::PL().IsPolishEnabled();
+            const auto off=GuideLayout().off(pl);
+            if(row==PR_TMD_HELP_IMPULSE)_snprintf_s(out,cap,_TRUNCATE,pl?"%s  IMPULS":"%s  IMPULSE",off.trigger);
+            else if(row==PR_TMD_HELP_AGE)_snprintf_s(out,cap,_TRUNCATE,pl?"%s  STARZENIE / ODNOWA":"%s  AGE / RENOVATE",off.first);
+            else if(g_tmdGravityGrip)_snprintf_s(out,cap,_TRUNCATE,pl?"%s  GRAWITACJA":"%s  GRAVITY",off.grip);
+            else _snprintf_s(out,cap,_TRUNCATE,"%s",pl?"MOCE / ENERGIA":"POWERS / ENERGY: GAME RULES");
+            break;
+        }
         case PR_GOTO_TMD: _snprintf_s(out, cap, _TRUNCATE, "TMD ALIGN..."); break;
         // ---- 💥 run 249: these three rows had NO text case and fell through to `default` ----
         //
@@ -9569,7 +9585,7 @@ void PanelRowText(int row, char* out, size_t cap) {
             // The marker is the whole point of this row existing rather than the setting being
             // ini-only: it says the value moved AND that nothing has happened yet.
             _snprintf_s(out, cap, _TRUNCATE, "LEFT HANDED %s%s",
-                        g_leftHandedPending ? "ON [GUN L / TMD R / L3 / L1 / AMMO R]" : "OFF",
+                        g_leftHandedPending ? "ON [GUN L / TMD R / AMMO R]" : "OFF",
                         (g_leftHandedPending != g_leftHanded) ? "  *RESTART*" : "");
             break;
         case PR_TEXTURES: {
@@ -9581,16 +9597,20 @@ void PanelRowText(int row, char* out, size_t cap) {
                         (g_texQuality != g_texQualityApplied) ? "  *RESTART*" : "");
             break;
         }
-        case PR_RECENTERCHORD:
-            _snprintf_s(out, cap, _TRUNCATE, "RECENTER L3+R3 %s",
-                        Rd(g_recenterChordEnabled) ? "ON" : "OFF");
+        case PR_RECENTERCHORD:{
+            const auto pads=g_padNames.load();
+            const bool pl=PolishLocalization::PL().IsPolishEnabled();
+            _snprintf_s(out,cap,_TRUNCATE,pl?"CENTRUJ %s + %s  %s":"RECENTER %s + %s  %s",
+                svrguide::names(pads.left,false,pl).click,svrguide::names(pads.right,true,pl).click,
+                Rd(g_recenterChordEnabled)?"ON":"OFF");
             break;
-        case PR_RECORDING:
-            _snprintf_s(out, cap, _TRUNCATE, "RECORD SESSION %s%s",
-                        g_vrRecorder.Active() ? "ON" : "OFF",
-                        g_vrRecorder.Active() ? (g_leftHanded ? "  (L2 STOP)" : "  (R2 STOP)")
-                                              : (g_leftHanded ? "  (L2 START)" : "  (R2 START)"));
+        }
+        case PR_RECORDING:{
+            const bool pl=PolishLocalization::PL().IsPolishEnabled();
+            _snprintf_s(out,cap,_TRUNCATE,pl?"NAGRANIE  %s %s":"RECORD SESSION  %s %s",
+                GuideLayout().weapon(pl).trigger,g_vrRecorder.Active()?"STOP":"START");
             break;
+        }
         case PR_GOTO_DISPLAY: _snprintf_s(out, cap, _TRUNCATE, "DISPLAY            >"); break;
         case PR_GOTO_ADV:     _snprintf_s(out, cap, _TRUNCATE, "ADVANCED           >"); break;
         case PR_GOTO_TUTORIAL:
@@ -9606,15 +9626,15 @@ void PanelRowText(int row, char* out, size_t cap) {
         case PR_TUT_ENGLISH: _snprintf_s(out, cap, _TRUNCATE, "ENGLISH"); break;
         case PR_TUT_STEP: {
             const bool polish = VrTutorialLanguage() == vrtutorial::Language::Polish;
-            const vrtutorial::Step& step =
-                vrtutorial::GetStep(VrTutorialLanguage(), VrTutorialStep(),g_leftHanded!=0);
+            const svrguide::Page step(GuideLayout(),polish,VrTutorialStep());
             _snprintf_s(out, cap, _TRUNCATE, "%d/%d %s", VrTutorialStep() + 1,
                         vrtutorial::kStepCount, step.title);
             break;
         }
         case PR_TUT_LINE1: case PR_TUT_LINE2: case PR_TUT_LINE3: case PR_TUT_LINE4: {
             const int line = row - PR_TUT_LINE1;
-            const char* text = vrtutorial::GetStep(VrTutorialLanguage(), VrTutorialStep(),g_leftHanded!=0).line[line];
+            const svrguide::Page step(GuideLayout(),VrTutorialLanguage()==vrtutorial::Language::Polish,VrTutorialStep());
+            const char* text=step.line[line];
             _snprintf_s(out, cap, _TRUNCATE, "%s", text);
             break;
         }
@@ -9631,7 +9651,7 @@ void PanelRowText(int row, char* out, size_t cap) {
         }
         case PR_TUT_LANGUAGE:
             _snprintf_s(out, cap, _TRUNCATE, "%s: %s",
-                VrTutorialLanguage() == vrtutorial::Language::Polish ? "JEZYK" : "LANGUAGE",
+                VrTutorialLanguage() == vrtutorial::Language::Polish ? "J\304\230ZYK" : "LANGUAGE",
                 vrtutorial::LanguageLabel(VrTutorialLanguage()));
             break;
         case PR_TUT_BACK:
@@ -10334,6 +10354,13 @@ PadButtonAction g_padButtons[] = {
     { "menu",       "Menu",           xrbind::Path("menu"),        "Menu",       XI_START,     XR_NULL_HANDLE, true,  false },
 };
 const int kPadButtonCount = (int)(sizeof(g_padButtons) / sizeof(g_padButtons[0]));
+static unsigned GuideOverrides(){
+    using L=svrguide::Layout;
+    return (g_padButtons[0].mask==XI_A?0u:L::Jump)|
+        (g_padButtons[1].mask==vrinput::kCircleHealthMask?0u:L::Health)|
+        (g_padButtons[2].mask==XI_X?0u:L::Use)|
+        (g_stickDownMask==vrinput::kStickDownCrouchMask?0u:L::Crouch);
+}
 inline int AimHand();
 // Bounded source snapshot after successful xrSyncActions. Read by the native
 // localization hook through atomic enum values; no engine-thread XR calls.
@@ -10345,7 +10372,7 @@ static vrprompts::Control BoundPromptControl(XrAction action,bool rightAxis=fals
     auto result=vrprompts::Unbound;
     for(uint32_t i=0;i<count;++i){char path[XR_MAX_PATH_LENGTH]{};uint32_t bytes=0;
         if(XR_FAILED(xrPathToString(g_xrInstance,sources[i],sizeof(path),&bytes,path)))continue;
-        auto control=vrprompts::Path(path);
+        auto control=vrprompts::Path(path,g_padNames.load());
         if(rightAxis&&!strcmp(path,"/user/hand/right/input/thumbstick"))control=vrprompts::RightUp;
         if(control==vrprompts::Unbound)continue;
         if(result!=vrprompts::Unbound&&result!=control)return vrprompts::Unbound;
@@ -10354,8 +10381,21 @@ static vrprompts::Control BoundPromptControl(XrAction action,bool rightAxis=fals
     return result;
 }
 static void UpdateVrPromptControls(){
-    if(!g_vrHideLegacyPadPrompts)return;
     static ULONGLONG last=0;const auto now=GetTickCount64();if(last&&now-last<1000)return;last=now;
+    // Refresh labels on the XR owner, even when native prompts are disabled.
+    // Unknown paths stay generic. Transient failures keep the last known family.
+    auto pads=g_padNames.load();
+    for(int h=0;h<2;++h){
+        if(!g_handSubPath[h])continue;
+        XrInteractionProfileState state{XR_TYPE_INTERACTION_PROFILE_STATE};
+        if(XR_FAILED(xrGetCurrentInteractionProfile(g_xrSession,g_handSubPath[h],&state)))continue;
+        char path[XR_MAX_PATH_LENGTH]{};uint32_t n=0;
+        if(state.interactionProfile&&(XR_FAILED(xrPathToString(g_xrInstance,state.interactionProfile,sizeof path,&n,path))||
+            n<2||n>sizeof path||path[n-1]))continue;
+        (h?pads.right:pads.left)=txvr::hints::physicalFamily(path,g_sonyLabels);
+    }
+    g_padNames.store(pads);
+    if(!g_vrHideLegacyPadPrompts)return;
     vrprompts::Control c[vrprompts::Count]{};
     for(int i=0;i<kPadButtonCount;++i){const auto& b=g_padButtons[i];
         // INI can remap native masks; name alone is not the action delivered.
@@ -10376,7 +10416,7 @@ static void UpdateVrPromptControls(){
         c[vrprompts::Health]=BoundPromptControl(g_padButtons[0].action);
         c[vrprompts::Jump]=BoundPromptControl(g_actTurn,true);
     }
-    if(!Rd(g_swapSticks)&&BoundPromptControl(g_actTurn,true)==vrprompts::RightUp)c[vrprompts::Crouch]=vrprompts::RightDown;
+    if(g_stickDownMask==vrinput::kStickDownCrouchMask&&!Rd(g_swapSticks)&&BoundPromptControl(g_actTurn,true)==vrprompts::RightUp)c[vrprompts::Crouch]=vrprompts::RightDown;
     for(int i=0;i<vrprompts::Count;++i)InterlockedExchange(&g_vrPromptControls[i],c[i]);
 }
 
@@ -11618,7 +11658,7 @@ void SyncXRInput(XrTime displayTime) {
     msStates += MsSince(tSt);
     DiagPhaseAdd(DP_ACTIONS, tSt.QuadPart);
 
-    // ⚠️ The panel navigates on the LEFT stick, and it has to use these raw values rather than
+    // ⚠️ The panel navigates on the movement stick, and it has to use these raw values rather than
     // mx/my. By the time the panel block runs, mx/my have been rotated into the off-hand or
     // head-relative walking frame - so "up" on the stick would mean a different direction on the
     // menu depending on where your hand happened to be pointing.
@@ -28139,6 +28179,7 @@ static void PolishRewriteFString(void* result, const wchar_t* section = nullptr,
     prompttokens::Result rewritten;
     if(prompts){
         const bool layout=g_reloadControlLayout&&!Rd(g_swapSticks);
+        const auto pads=g_padNames.load();
         if(cleanup){
             vrprompts::Control controls[vrprompts::Count]{};
             for(int i=0;i<vrprompts::Count;++i)controls[i]=(vrprompts::Control)InterlockedCompareExchange(&g_vrPromptControls[i],0,0);
@@ -28147,10 +28188,10 @@ static void PolishRewriteFString(void* result, const wchar_t* section = nullptr,
             if(key)WideFieldToUtf8(key,ky,sizeof(ky));
             // Notes/subtitles are not action instruction producers.
             if(!PolishNotesSection(section)){
-                const auto clean=vrprompts::Rewrite(visible,prompt,sizeof(prompt),controls,polish,sec,ky);
+                const auto clean=vrprompts::Rewrite(visible,prompt,sizeof(prompt),controls,polish,sec,ky,&pads);
                 rewritten.changed=clean.changed;rewritten.overflow=clean.overflow;
             }
-        }else rewritten=prompttokens::Rewrite(visible,prompt,sizeof(prompt),layout,AimHand()==1,polish);
+        }else rewritten=prompttokens::Rewrite(visible,prompt,sizeof(prompt),layout,AimHand()==1,polish,&pads);
         if(rewritten.changed&&!rewritten.overflow){
             visible=prompt;
             static unsigned notes=0;if(notes++<24)Log("vr-prompt token rewrite: reloadLayout=%d replacements=%u source=\"%.240s\" visible=\"%.300s\"",
@@ -30251,8 +30292,7 @@ static void DrawNextReloadHint(IDirect3DDevice9* dev) {
         SUCCEEDED(dev->GetRenderState(D3DRS_SCISSORTESTENABLE,&oldScissor))&&
         SUCCEEDED(dev->GetRenderTarget(0,&oldRt))&&oldRt;
     if(!state||desc.Width<4||desc.Height<4){if(oldRt)oldRt->Release();back->Release();return;}
-    const auto& step=vrtutorial::GetStep(
-        PolishLocalization::PL().IsPolishEnabled()?vrtutorial::Language::Polish:vrtutorial::Language::English,stepIndex,g_leftHanded!=0);
+    const svrguide::Page step(GuideLayout(),PolishLocalization::PL().IsPolishEnabled(),stepIndex);
     if(!step.line[3][0])rows=3;
     const int half=int(desc.Width/2),h=int(desc.Height);
     int widest=0;for(int i=0;i<rows;++i)widest=std::max(widest,TextGlyphCount(step.line[i]));
@@ -30706,7 +30746,9 @@ static void DrawVrPanel(IDirect3DDevice9* dev) {
     // becomes too narrow the first time a row is added with a longer label - and the failure is
     // text spilling past the plate, not a compile error. +2 for the margin the constant included.
     int widest = card.bits ? profilepanel::Columns-2 : TextGlyphCount(PanelPageTitle(g_panelPage));
-    const int footerWidth = card.bits ? 0 : TextGlyphCount(PanelPageFooter(g_panelPage));
+    char footerHint[96]{};
+    const char* footerText=card.bits?"":PanelPageFooter(g_panelPage,footerHint);
+    const int footerWidth = TextGlyphCount(footerText);
     if (footerWidth > widest) widest = footerWidth;
     if (*txeye::status() && widest<40) widest=40;
     for (int i = 0; i < nRows; ++i) {
@@ -30842,7 +30884,7 @@ static void DrawVrPanel(IDirect3DDevice9* dev) {
     for (int eye = 0; eye < eyes; ++eye) {
         const int x0 = (int)(eye * halfW + halfW / 2) - boxW / 2;
         n = TextRects(r, n, kCap, x0, y0 + lh * (nRows + 2), px,
-                      card.bits ? card.footer() : PanelPageFooter(g_panelPage));
+                      card.bits ? card.footer() : footerText);
     }
     // The native footer remains the readable navigation authority. The baked
     // 900x32 footer shrank below the accepted glyph height on this panel.
@@ -30893,7 +30935,9 @@ bool VrPanelHitNormalized(LONG uInt, LONG vInt, int* rowIndex, int* percent) {
     const int nRows = card.bits ? profilepanel::Rows : PanelRowCount();
     char row[96] = {};
     int widest = card.bits ? profilepanel::Columns-2 : TextGlyphCount(PanelPageTitle(g_panelPage));
-    const int footerWidth = card.bits ? 0 : TextGlyphCount(PanelPageFooter(g_panelPage));
+    char footerHint[96]{};
+    const char* footerText=card.bits?"":PanelPageFooter(g_panelPage,footerHint);
+    const int footerWidth = TextGlyphCount(footerText);
     if (footerWidth > widest) widest = footerWidth;
     if (*txeye::status() && widest<40) widest=40;
     if(!card.bits)for (int i = 0; i < nRows; ++i) {
